@@ -1,0 +1,90 @@
+export const targets = { minutes: 240, calories: 2050, protein: 145 };
+export const storageKey = 'streak.dashboard.v1';
+
+export function dateKey(value = Date.now()) {
+  const date = new Date(value);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, '0')).join('-');
+}
+
+export function shiftDay(day, offset) {
+  const date = new Date(day + 'T12:00:00');
+  date.setDate(date.getDate() + offset);
+  return dateKey(date);
+}
+
+export function localInput(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return dateKey(value) + 'T' + [date.getHours(), date.getMinutes()]
+    .map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+export function clock(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+export function elapsed(timer, now = Date.now()) {
+  return (timer?.accumulated || 0) + (timer?.runningSince ? Math.max(0, now - timer.runningSince) : 0);
+}
+
+export function duration(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return hours ? hours + 'h' + (remainder ? ' ' + remainder + 'm' : '') : remainder + 'm';
+}
+
+export function totals(entries) {
+  return entries.reduce((sum, entry) => {
+    if (entry.kind === 'study') sum.seconds += entry.seconds;
+    if (entry.kind === 'training') sum.sets += entry.mode === 'Run' ? 0 : entry.sets;
+    if (entry.kind === 'food') {
+      sum.calories += entry.calories;
+      sum.protein += entry.protein;
+      sum.carbs += entry.carbs;
+      sum.fat += entry.fat;
+    }
+    return sum;
+  }, { seconds: 0, sets: 0, calories: 0, protein: 0, carbs: 0, fat: 0 });
+}
+
+export function blank() {
+  return { entries: [], tasks: [], timer: null, goals: { ...targets }, demo: false };
+}
+
+export function sample() {
+  const day = dateKey();
+  const at = (time, key = day) => new Date(key + 'T' + time).getTime();
+  const entry = (id, kind, title, time, details, date = day) => (
+    { id, kind, title, at: at(time, date), ...details }
+  );
+  return {
+    ...blank(), demo: true,
+    entries: [
+      entry('demo-1', 'study', 'Computer Networks', '10:30', { seconds: 4500, note: 'Subnetting and routing' }),
+      entry('demo-2', 'food', 'Protein oats and eggs', '09:05', { calories: 480, protein: 41, carbs: 39, fat: 18 }),
+      entry('demo-3', 'training', 'Push-ups', '08:20', { mode: 'Quick set', reps: 20, sets: 1 }),
+      entry('demo-4', 'training', 'Squats', '08:05', { mode: 'Quick set', reps: 30, sets: 1 }),
+      entry('demo-5', 'food', 'Lunch and protein shake', '12:15', { calories: 760, protein: 55, carbs: 82, fat: 23 }),
+      ...[93, 155, 106, 205, 142, 174].map((minutes, index) =>
+        entry('demo-week-' + index, 'study', 'GATE prep', '15:00',
+          { seconds: minutes * 60, note: '' }, shiftDay(day, index - 6))),
+    ],
+    tasks: [
+      { id: 'demo-task-1', title: 'Submit RIP lab', subject: 'Computer Networks', due: at('23:59'), remind: null, done: false },
+      { id: 'demo-task-2', title: 'Practice subnetting PYQs', subject: 'GATE prep', due: at('18:00', shiftDay(day, 1)), remind: null, done: false },
+      { id: 'demo-task-3', title: 'Review decision tree notes', subject: 'Machine Learning', due: at('18:00', shiftDay(day, 2)), remind: null, done: false },
+    ],
+  };
+}
+
+export function loadLocal() {
+  try {
+    const previous = localStorage.getItem(storageKey);
+    return previous ? JSON.parse(previous) : sample();
+  } catch {
+    return blank();
+  }
+}
