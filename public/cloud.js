@@ -24,7 +24,8 @@ export async function connect(config, onAccount, onError) {
         watchEntries(start, end, callback) {
           const query = firestore.query(collection('entries'),
             firestore.where('at', '>=', start), firestore.where('at', '<', end));
-          return firestore.onSnapshot(query, (snapshot) => callback(snapshot.docs.map((doc) => doc.data())), onError);
+          return firestore.onSnapshot(query, { includeMetadataChanges: true },
+            (snapshot) => callback(snapshot.docs.map((doc) => doc.data()), snapshot.metadata), onError);
         },
         watchValue(id, callback) {
           return firestore.onSnapshot(ref('settings', id), (snapshot) => callback(snapshot.data()?.value), onError);
@@ -32,6 +33,24 @@ export async function connect(config, onAccount, onError) {
         put: (type, item) => firestore.setDoc(ref(type, item.id), item),
         remove: (type, id) => firestore.deleteDoc(ref(type, id)),
         goals: (value) => firestore.setDoc(ref('settings', 'goals'), { value }),
+        async copyMissing(logs) {
+          let count = 0;
+          for (let start = 0; start < logs.length; start += 50) {
+            const batch = logs.slice(start, start + 50);
+            count += await firestore.runTransaction(db, async (transaction) => {
+              const documents = batch.map(({ type, item }) => ref(type, item.id));
+              const existing = await Promise.all(documents.map((document) => transaction.get(document)));
+              let copied = 0;
+              existing.forEach((snapshot, index) => {
+                if (snapshot.exists()) return;
+                transaction.set(documents[index], batch[index].item);
+                copied += 1;
+              });
+              return copied;
+            });
+          }
+          return count;
+        },
         timer(operation) {
           return firestore.runTransaction(db, async (transaction) => {
             const timer = ref('settings', 'timer');

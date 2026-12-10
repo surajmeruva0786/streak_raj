@@ -232,3 +232,5 @@ dialog form { padding: 17px 21px 20px; }
 .breakdown div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .breakdown dt { overflow-wrap: anywhere; color: var(--muted); }
 .breakdown dd { margin: 0; font-weight: 700; white-space: nowrap; }
+.sync-notice { display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 17px; padding: 8px 14px; font-size: 13px; }
+.settings-grid code { overflow-wrap: anywhere; }

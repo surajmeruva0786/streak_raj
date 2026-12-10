@@ -1,5 +1,9 @@
 export const targets = { minutes: 240, calories: 2050, protein: 145 };
 export const storageKey = 'streak.dashboard.v1';
+export const quickSets = {
+  push: { title: 'Push-ups', reps: 10 },
+  squat: { title: 'Squats', reps: 10 },
+};
 
 export function dateKey(value = Date.now()) {
   const date = new Date(value);
@@ -43,11 +47,9 @@ export function totals(entries) {
     if (entry.kind === 'food') {
       sum.calories += entry.calories;
       sum.protein += entry.protein;
-      sum.carbs += entry.carbs;
-      sum.fat += entry.fat;
     }
     return sum;
-  }, { seconds: 0, sets: 0, calories: 0, protein: 0, carbs: 0, fat: 0 });
+  }, { seconds: 0, sets: 0, calories: 0, protein: 0 });
 }
 
 export function blank() {
@@ -64,10 +66,10 @@ export function sample() {
     ...blank(), demo: true,
     entries: [
       entry('demo-1', 'study', 'Computer Networks', '10:30', { seconds: 4500, note: 'Subnetting and routing' }),
-      entry('demo-2', 'food', 'Protein oats and eggs', '09:05', { calories: 480, protein: 41, carbs: 39, fat: 18 }),
-      entry('demo-3', 'training', 'Push-ups', '08:20', { mode: 'Quick set', reps: 20, sets: 1 }),
-      entry('demo-4', 'training', 'Squats', '08:05', { mode: 'Quick set', reps: 30, sets: 1 }),
-      entry('demo-5', 'food', 'Lunch and protein shake', '12:15', { calories: 760, protein: 55, carbs: 82, fat: 23 }),
+      entry('demo-2', 'food', 'Protein oats and eggs', '09:05', { calories: 480, protein: 41 }),
+      entry('demo-3', 'training', quickSets.push.title, '08:20', { mode: 'Quick set', reps: quickSets.push.reps, sets: 1 }),
+      entry('demo-4', 'training', quickSets.squat.title, '08:05', { mode: 'Quick set', reps: quickSets.squat.reps, sets: 1 }),
+      entry('demo-5', 'food', 'Lunch and protein shake', '12:15', { calories: 760, protein: 55 }),
       ...[93, 155, 106, 205, 142, 174].map((minutes, index) =>
         entry('demo-week-' + index, 'study', 'GATE prep', '15:00',
           { seconds: minutes * 60, note: '' }, shiftDay(day, index - 6))),

@@ -11,7 +11,7 @@ Import this repository into Vercel at the repository root. The checked-in build 
 1. Create a Spark project and a Firestore database in production mode. Enable Google sign-in in Authentication.
 2. Register a Firebase web app. In Vercel, open **Settings → Environment Variables** and add the four values below to **Production**. Select **Preview** too if you want Firebase in preview deployments. In Firebase, add each Vercel hostname you sign in from under **Authentication → Settings → Authorized domains**.
 3. Deploy or redeploy on Vercel so the build picks up the environment variables. Sign in once and copy your user UID from **Firebase Authentication → Users**. In the Firebase Firestore rules editor, paste the contents of `firestore.rules`, replace `REPLACE_WITH_YOUR_FIREBASE_UID` with your UID there, and publish. If you deploy rules with the Firebase CLI, make the same substitution in the rules file before deploying.
-4. Open **Settings → Sign in with Google** on each device. Signed-in data is stored in Firestore. Existing browser-local entries stay in the browser and can be exported from Settings.
+4. Open **Settings → Sign in with Google** on each device. **Account & sync** shows whether Firestore is connected, along with your UID and any access error. If you saved logs before signing in, use **Copy browser logs to Firestore**. This copies entries and tasks from that browser, skipping samples and items whose IDs already exist in Firestore.
 
 | Vercel variable | Field in Firebase web app config |
 | --- | --- |
@@ -27,4 +27,4 @@ Use the values from **Firebase Project settings → Your apps → SDK setup and 
 - Timestamp-based study timer with start, pause, resume, and finish. It survives reloads and uses a Firestore transaction for cross-device timer changes after Firebase is configured.
 - One-tap push-ups and squats, manual gym and calisthenics sets, manual runs, daily totals, and editable entries.
 - Tasks with deadlines and separate reminder times. This release checks reminders while the website is open. Background push delivery and Groq meal drafting are pending.
-- Editable food logs with calorie and macro fields, a seven-day study view, and JSON export.
+- Editable food logs with calories and protein, a seven-day study view, and JSON export.

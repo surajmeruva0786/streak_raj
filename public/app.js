@@ -1,7 +1,7 @@
 import { icon } from './icons.js';
 import { firebaseConfig } from './config.js';
 import { connect } from './cloud.js';
-import { blank, loadLocal, storageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, targets } from './model.js';
+import { blank, loadLocal, storageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, targets, quickSets } from './model.js';
 
 const root = document.querySelector('#app');
 const editor = document.querySelector('#editor');
@@ -12,8 +12,8 @@ const pages = [
 ];
 const kinds = { study: 'Study', training: 'Training', food: 'Nutrition' };
 const foods = {
-  'Protein oats · 100 g': [350, 26, null, null],
-  'Plant protein shake · 1 serving': [140, 26, null, null],
+  'Protein oats · 100 g': [350, 26],
+  'Plant protein shake · 1 serving': [140, 26],
 };
 let data = loadLocal();
 let page = 'today';
@@ -21,6 +21,9 @@ let day = dateKey();
 let cloudAccount;
 let cloud;
 let remote;
+let syncError = '';
+let syncStatus = '';
+let importing = false;
 let subscriptions = [];
 let entrySubscription;
 let toastTimer;
@@ -76,12 +79,20 @@ function safe(operation) {
   Promise.resolve().then(operation).catch((error) => notify(error.message || 'Something went wrong. Please try again.'));
 }
 
+function showSyncError(error) {
+  syncError = error.code === 'permission-denied'
+    ? 'Firestore denied access. Publish the owner rules with the UID of this Google account, then retry.'
+    : 'Firebase could not connect. ' + (error.message || 'Check this deployment’s Firebase configuration.');
+  render();
+}
+
 function watchEntries() {
   entrySubscription?.();
   if (!remote) return;
   const start = new Date(shiftDay(day, -6) + 'T00:00:00').getTime();
   const end = new Date(shiftDay(day, 1) + 'T00:00:00').getTime();
-  entrySubscription = remote.watchEntries(start, end, (entries) => {
+  entrySubscription = remote.watchEntries(start, end, (entries, metadata) => {
+    syncStatus = metadata.fromCache ? 'Waiting for Firestore' : metadata.hasPendingWrites ? 'Saving to Firestore' : 'Firestore connected';
     data.entries = entries;
     render();
   });
@@ -113,6 +124,8 @@ function onAccount(account) {
   entrySubscription?.();
   cloudAccount = account;
   remote = account ? cloud.forUser(account.uid) : null;
+  syncError = '';
+  syncStatus = 'Checking Firestore';
   data = remote ? blank() : loadLocal();
   if (remote) {
     watchEntries();
@@ -144,7 +157,7 @@ function sidebar() {
     + '<div class="sidebar-bottom">'
     + action('Settings', 'page:settings', 'settings', 'nav-item' + (page === 'settings' ? ' active' : ''), 'aria-label="Settings"')
     + '<div class="profile"><div class="avatar">S</div><div><strong>Suraj</strong><small>'
-    + (remote ? 'Firebase connected' : data.demo ? 'Sample data' : 'Browser storage') + '</small></div></div></div></aside>';
+    + (syncError ? 'Sync error' : remote ? syncStatus : 'Browser storage') + '</small></div></div></div></aside>';
 }
 
 function toolbar() {
@@ -172,8 +185,8 @@ function focusCard() {
 
 function quickCard() {
   const options = [
-    ['Push-ups', 'Log 20 reps', 'quick:push', 'training', 'lilac'],
-    ['Squats', 'Log 30 reps', 'quick:squat', 'training', 'mint'],
+    [quickSets.push.title, 'Log ' + quickSets.push.reps + ' reps', 'quick:push', 'training', 'lilac'],
+    [quickSets.squat.title, 'Log ' + quickSets.squat.reps + ' reps', 'quick:squat', 'training', 'mint'],
     ['Add food', 'Log a meal', 'entry:food', 'food', 'peach'],
     ['Add task', 'Set a deadline', 'task:new', 'tasks', 'blue'],
   ];
@@ -278,7 +291,6 @@ function sectionPage(entries) {
     const sum = totals(filtered);
     const macros = new Map([
       ['Calories', number(sum.calories) + ' kcal'], ['Protein', number(sum.protein) + ' g'],
-      ['Carbs logged', number(sum.carbs) + ' g'], ['Fat logged', number(sum.fat) + ' g'],
     ]);
     return '<div class="detail-grid">' + panel('Meals', entryRows(filtered), buttons)
       + panel('Daily intake', breakdown(macros, (amount) => amount)) + '</div>';
@@ -301,11 +313,18 @@ function breakdown(items, format) {
 function settingsPage() {
   const account = cloudAccount?.email;
   const syncButton = cloud ? action(account ? 'Sign out' : 'Sign in with Google', account ? 'cloud:out' : 'cloud:in', null, 'button primary') : '';
-  const syncNote = account ? 'Signed in as ' + escape(account) : cloud ? 'Sign in to use Firestore across devices. Browser entries are kept separately.'
+  const syncNote = account ? 'Signed in as ' + escape(account) + ' · ' + syncStatus : cloud ? 'Sign in to use Firestore across devices. Browser entries are kept separately.'
     : 'Firebase is awaiting project setup. Your current entries are saved in this browser.';
+  const browserLogs = remote ? getBrowserLogs() : [];
+  const importButton = browserLogs.length ? action(importing ? 'Copying browser logs…' : 'Copy browser logs to Firestore',
+    'cloud:import', null, 'button', importing ? 'disabled' : '') : '';
   return '<div class="settings-grid">' + panel('Daily goals', '<p>Study ' + duration(data.goals.minutes) + ' · ' + number(data.goals.calories) + ' kcal · '
     + number(data.goals.protein) + ' g protein</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
-    + panel('Account & sync', '<p>' + syncNote + '</p><div class="settings-actions">' + syncButton
+    + panel('Account & sync', '<p>' + syncNote + '</p>'
+      + (account ? '<p>Firebase UID <code>' + escape(cloudAccount.uid) + '</code></p>' : '')
+      + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
+      + '<div class="settings-actions">' + syncButton + importButton
+      + (remote && syncError ? action('Retry sync', 'cloud:retry', null) : '')
       + action('Export JSON', 'export', 'download') + (data.demo ? action('Start fresh', 'fresh', null) : '') + '</div>')
     + panel('Reminders', '<p>Task alerts run while this website is open. System notifications depend on browser permission.</p>'
       + action('Enable notifications', 'notifications', 'bell')) + '</div>';
@@ -319,7 +338,10 @@ function render() {
   root.innerHTML = sidebar() + '<div class="workspace">' + toolbar() + '<main id="main">'
     + '<div class="page-heading"><div><div class="date-label">' + escape(date) + '</div><h1>' + title + '</h1></div>'
     + (data.demo ? '<div class="sample-control"><span>Sample data</span>' + action('Start fresh', 'fresh', null, 'text-button') + '</div>' : '')
-    + '</div>' + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
+    + '</div>' + (firebaseConfig && page !== 'settings' && (syncError || !remote)
+      ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Entries are saved in this browser. Sign in to use Firestore.')
+        + '</span>' + action('Account &amp; sync', 'page:settings', null, 'text-button') + '</div>' : '')
+    + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
     + '</main></div>';
 }
 
@@ -379,8 +401,7 @@ function entryForm(kind, item) {
   } else if (kind === 'food') {
     fields = (item ? '' : select('Saved foods', 'preset', ['Custom entry', ...Object.keys(foods)], 'Custom entry'))
       + '<div class="field-pair">' + numeric('Calories (kcal)', 'calories', item?.calories)
-      + numeric('Protein (g)', 'protein', item?.protein) + numeric('Carbs (g)', 'carbs', item?.carbs, { required: false })
-      + numeric('Fat (g)', 'fat', item?.fat, { required: false }) + '</div>';
+      + numeric('Protein (g)', 'protein', item?.protein) + '</div>';
   } else {
     const trainingModes = ['Quick set', 'Gym', 'Calisthenics', 'Run'];
     fields = select('Training type', 'mode', trainingModes, item?.mode || 'Gym')
@@ -400,8 +421,7 @@ function entryForm(kind, item) {
       const title = getText(values, 'title');
       const at = getDate(values, 'at');
       const readNumber = (key) => Number(values.get(key) || 0);
-      const optionalNumber = (key) => values.get(key) === '' ? null : readNumber(key);
-      const entry = { id: item?.id ?? uid(), title, at, kind };
+      const entry = { ...(kind === 'food' ? item : undefined), id: item?.id ?? uid(), title, at, kind };
       if (kind === 'study') {
         entry.seconds = readNumber('minutes') * 60 + (item ? item.seconds % 60 : 0);
         if (entry.seconds <= 0) throw new Error('Enter the time you studied.');
@@ -409,7 +429,6 @@ function entryForm(kind, item) {
         if (item?.taskId) entry.taskId = item.taskId;
       } else if (kind === 'food') {
         for (const key of ['calories', 'protein']) entry[key] = readNumber(key);
-        for (const key of ['carbs', 'fat']) entry[key] = optionalNumber(key);
       } else {
         entry.mode = getText(values, 'mode');
         if (entry.mode === 'Run') {
@@ -441,7 +460,7 @@ function entryForm(kind, item) {
     const preset = form.elements.preset.value;
     const values = foods[preset];
     if (values) {
-      const keys = ['calories', 'protein', 'carbs', 'fat'];
+      const keys = ['calories', 'protein'];
       form.elements.title.value = preset;
       keys.forEach((key, index) => { form.elements[key].value = values[index] ?? ''; });
     }
@@ -564,6 +583,28 @@ async function exportData() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function getBrowserLogs() {
+  const local = loadLocal();
+  return ['entries', 'tasks'].flatMap((type) =>
+    local[type].filter((item) => !item.id.startsWith('demo-')).map((item) => ({ type, item })));
+}
+
+async function importBrowserLogs() {
+  if (!remote || importing) return;
+  const destination = remote;
+  importing = true;
+  render();
+  try {
+    const count = await destination.copyMissing(getBrowserLogs());
+    notify(count ? 'Copied ' + count + ' browser logs to Firestore.' : 'These browser logs are already in Firestore.');
+  } catch (error) {
+    showSyncError(error);
+  } finally {
+    importing = false;
+    render();
+  }
+}
+
 async function requestNotifications() {
   if (!('Notification' in window)) return notify('This browser does not offer system notifications here.');
   const permission = await Notification.requestPermission();
@@ -631,8 +672,9 @@ root.addEventListener('click', (event) => {
     });
   }
   if (type === 'quick') {
+    const exercise = quickSets[key];
     const entry = { id: uid(), at: Date.now(), kind: 'training', mode: 'Quick set',
-      title: key === 'push' ? 'Push-ups' : 'Squats', reps: key === 'push' ? 20 : 30, sets: 1 };
+      ...exercise, sets: 1 };
     safe(async () => {
       await put('entries', entry);
       pickDay(dateKey());
@@ -642,7 +684,11 @@ root.addEventListener('click', (event) => {
   if (type === 'goals') goalForm();
   if (type === 'export') safe(exportData);
   if (type === 'notifications') safe(requestNotifications);
-  if (type === 'cloud') safe(() => key === 'in' ? cloud.signIn() : cloud.signOut());
+  if (type === 'cloud') {
+    if (key === 'import') safe(importBrowserLogs);
+    else if (key === 'retry') onAccount(cloudAccount);
+    else safe(() => key === 'in' ? cloud.signIn() : cloud.signOut());
+  }
   if (type === 'fresh') {
     const previous = data;
     data = { ...data, demo: false, entries: data.entries.filter((entry) => !entry.id.startsWith('demo-')),
@@ -689,7 +735,7 @@ go(location.hash.slice(1));
 setInterval(tick, 1000);
 setInterval(showDueReminders, 10000);
 if (firebaseConfig) {
-  connect(firebaseConfig, onAccount, (error) => notify(error.message || 'Firebase could not connect.'))
+  connect(firebaseConfig, onAccount, showSyncError)
     .then((firebase) => { cloud = firebase; cloud.watchAccount(); render(); })
-    .catch((error) => notify('Firebase could not connect. ' + error.message));
+    .catch(showSyncError);
 }
