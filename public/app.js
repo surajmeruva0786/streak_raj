@@ -18,12 +18,16 @@ const foods = {
 let data = loadLocal();
 let page = 'today';
 let day = dateKey();
-let cloudAccount;
+let deviceId;
 let cloud;
+let approvedWorkspace;
+let activeWorkspace;
+let stopApproval;
 let remote;
 let syncError = '';
-let syncStatus = '';
-let importing = false;
+let syncStatus = firebaseConfig ? 'Connecting to Firestore' : 'Browser storage';
+let connecting = false;
+let activating = false;
 let subscriptions = [];
 let entrySubscription;
 let toastTimer;
@@ -80,9 +84,16 @@ function safe(operation) {
 }
 
 function showSyncError(error) {
-  syncError = error.code === 'permission-denied'
-    ? 'Firestore denied access. Publish the owner rules with the UID of this Google account, then retry.'
-    : 'Firebase could not connect. ' + (error.message || 'Check this deployment’s Firebase configuration.');
+  const code = error.code || '';
+  if (code.includes('api-key-not-valid') || code === 'auth/invalid-api-key') {
+    syncError = 'Firebase rejected this deployment’s API key. Check FIREBASE_API_KEY in Vercel and redeploy.';
+  } else if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+    syncError = 'Enable the Anonymous provider in Firebase Authentication, then retry.';
+  } else if (code === 'permission-denied') {
+    syncError = 'Firestore denied access. Publish the sync rules and check this browser’s approval.';
+  } else {
+    syncError = error.message || 'Firebase could not connect.';
+  }
   render();
 }
 
@@ -92,50 +103,110 @@ function watchEntries() {
   const start = new Date(shiftDay(day, -6) + 'T00:00:00').getTime();
   const end = new Date(shiftDay(day, 1) + 'T00:00:00').getTime();
   entrySubscription = remote.watchEntries(start, end, (entries, metadata) => {
-    syncStatus = metadata.fromCache ? 'Waiting for Firestore' : metadata.hasPendingWrites ? 'Saving to Firestore' : 'Firestore connected';
+    syncStatus = metadata.hasPendingWrites ? 'Changes waiting to sync'
+      : metadata.fromCache ? 'Waiting for Firestore' : 'Firestore connected';
     data.entries = entries;
     render();
   });
 }
 
 async function put(type, item) {
+  if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
   if (remote) return remote.put(type, item);
   data[type] = [...data[type].filter((existing) => existing.id !== item.id), item];
   persist();
 }
 
 async function remove(type, id) {
+  if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
   if (remote) return remote.remove(type, id);
   data[type] = data[type].filter((item) => item.id !== id);
   persist();
 }
 
 async function changeTimer(operation) {
+  if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
   if (remote) return remote.timer(operation);
   const next = operation(data.timer);
   data.timer = next.timer;
   if (next.entry) data.entries.push(next.entry);
   persist();
+  if (!data.timer && approvedWorkspace) safe(activateWorkspace);
 }
 
-function onAccount(account) {
+function stopWorkspace() {
   subscriptions.forEach((unsubscribe) => unsubscribe());
   subscriptions = [];
   entrySubscription?.();
-  cloudAccount = account;
-  remote = account ? cloud.forUser(account.uid) : null;
+  entrySubscription = undefined;
+  if (remote) data = loadLocal();
+  remote = undefined;
+  activeWorkspace = undefined;
+}
+
+async function startSync() {
+  if (connecting || activating) return;
+  stopApproval?.();
+  stopWorkspace();
+  approvedWorkspace = undefined;
+  connecting = true;
   syncError = '';
-  syncStatus = 'Checking Firestore';
-  data = remote ? blank() : loadLocal();
-  if (remote) {
+  syncStatus = 'Connecting to Firestore';
+  render();
+  try {
+    cloud ??= await connect(firebaseConfig);
+    deviceId = await cloud.browserId();
+    stopApproval = cloud.watchApproval(deviceId, (workspace, metadata) => {
+      if (!workspace && metadata.fromCache) return;
+      if (activeWorkspace !== workspace) stopWorkspace();
+      approvedWorkspace = typeof workspace === 'string' && workspace && !workspace.includes('/') ? workspace : undefined;
+      if (!approvedWorkspace) {
+        syncError = '';
+        syncStatus = 'Waiting for browser approval';
+        render();
+        return;
+      }
+      safe(activateWorkspace);
+    }, showSyncError);
+  } catch (error) {
+    showSyncError(error);
+  } finally {
+    connecting = false;
+  }
+}
+
+async function activateWorkspace() {
+  const workspace = approvedWorkspace;
+  if (!workspace || activeWorkspace === workspace || activating) return;
+  if (data.timer) {
+    syncStatus = 'Finish your current study session to start syncing';
+    render();
+    return;
+  }
+  activating = true;
+  syncError = '';
+  syncStatus = 'Preparing Firestore sync';
+  render();
+  try {
+    const destination = cloud.forWorkspace(workspace, showSyncError);
+    await copyBrowserLogs(destination, workspace);
+    if (approvedWorkspace !== workspace) return;
+    remote = destination;
+    activeWorkspace = workspace;
+    data = blank();
     watchEntries();
-    subscriptions.push(
+    subscriptions = [
       remote.watch('tasks', (tasks) => { data.tasks = tasks; render(); }),
       remote.watchValue('timer', (value) => { data.timer = value ?? null; render(); }),
       remote.watchValue('goals', (value) => { data.goals = value ?? { ...targets }; render(); }),
-    );
+    ];
+  } catch (error) {
+    showSyncError(error);
+  } finally {
+    activating = false;
+    render();
+    if (approvedWorkspace && approvedWorkspace !== workspace) safe(activateWorkspace);
   }
-  render();
 }
 
 function getEntries(key = day) {
@@ -157,7 +228,7 @@ function sidebar() {
     + '<div class="sidebar-bottom">'
     + action('Settings', 'page:settings', 'settings', 'nav-item' + (page === 'settings' ? ' active' : ''), 'aria-label="Settings"')
     + '<div class="profile"><div class="avatar">S</div><div><strong>Suraj</strong><small>'
-    + (syncError ? 'Sync error' : remote ? syncStatus : 'Browser storage') + '</small></div></div></div></aside>';
+    + (syncError ? 'Sync error' : syncStatus) + '</small></div></div></div></aside>';
 }
 
 function toolbar() {
@@ -311,20 +382,16 @@ function breakdown(items, format) {
 }
 
 function settingsPage() {
-  const account = cloudAccount?.email;
-  const syncButton = cloud ? action(account ? 'Sign out' : 'Sign in with Google', account ? 'cloud:out' : 'cloud:in', null, 'button primary') : '';
-  const syncNote = account ? 'Signed in as ' + escape(account) + ' · ' + syncStatus : cloud ? 'Sign in to use Firestore across devices. Browser entries are kept separately.'
-    : 'Firebase is awaiting project setup. Your current entries are saved in this browser.';
-  const browserLogs = remote ? getBrowserLogs() : [];
-  const importButton = browserLogs.length ? action(importing ? 'Copying browser logs…' : 'Copy browser logs to Firestore',
-    'cloud:import', null, 'button', importing ? 'disabled' : '') : '';
+  const approval = deviceId && !approvedWorkspace
+    ? '<p>Add a Firestore document at <code>syncDevices/' + escape(deviceId)
+      + '</code> with a string field <code>workspace</code>. Use the same value on every browser.</p>' : '';
   return '<div class="settings-grid">' + panel('Daily goals', '<p>Study ' + duration(data.goals.minutes) + ' · ' + number(data.goals.calories) + ' kcal · '
     + number(data.goals.protein) + ' g protein</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
-    + panel('Account & sync', '<p>' + syncNote + '</p>'
-      + (account ? '<p>Firebase UID <code>' + escape(cloudAccount.uid) + '</code></p>' : '')
+    + panel('Sync', '<p>' + syncStatus + '</p>'
+      + (deviceId ? '<p>Browser ID <code>' + escape(deviceId) + '</code></p>' : '') + approval
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
-      + '<div class="settings-actions">' + syncButton + importButton
-      + (remote && syncError ? action('Retry sync', 'cloud:retry', null) : '')
+      + '<div class="settings-actions">'
+      + (firebaseConfig && (!remote || syncError) ? action('Retry sync', 'cloud:retry', null) : '')
       + action('Export JSON', 'export', 'download') + (data.demo ? action('Start fresh', 'fresh', null) : '') + '</div>')
     + panel('Reminders', '<p>Task alerts run while this website is open. System notifications depend on browser permission.</p>'
       + action('Enable notifications', 'notifications', 'bell')) + '</div>';
@@ -339,8 +406,8 @@ function render() {
     + '<div class="page-heading"><div><div class="date-label">' + escape(date) + '</div><h1>' + title + '</h1></div>'
     + (data.demo ? '<div class="sample-control"><span>Sample data</span>' + action('Start fresh', 'fresh', null, 'text-button') + '</div>' : '')
     + '</div>' + (firebaseConfig && page !== 'settings' && (syncError || !remote)
-      ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Entries are saved in this browser. Sign in to use Firestore.')
-        + '</span>' + action('Account &amp; sync', 'page:settings', null, 'text-button') + '</div>' : '')
+      ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Entries stay in this browser until Firestore connects.')
+        + '</span>' + action('Sync settings', 'page:settings', null, 'text-button') + '</div>' : '')
     + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
     + '</main></div>';
 }
@@ -518,6 +585,7 @@ function goalForm() {
   openForm('Edit daily goals', numeric('Study minutes', 'minutes', data.goals.minutes, { step: 1, min: 1 })
     + numeric('Calories (kcal)', 'calories', data.goals.calories, { step: 1, min: 1 })
     + numeric('Protein (g)', 'protein', data.goals.protein, { min: 1 }), async (values) => {
+    if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
     const newGoals = Object.fromEntries(['minutes', 'calories', 'protein'].map((key) => [key, Number(values.get(key))]));
     if (remote) await remote.goals(newGoals);
     else { data.goals = newGoals; persist(); }
@@ -583,26 +651,21 @@ async function exportData() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function getBrowserLogs() {
+async function copyBrowserLogs(destination, workspace) {
   const local = loadLocal();
-  return ['entries', 'tasks'].flatMap((type) =>
-    local[type].filter((item) => !item.id.startsWith('demo-')).map((item) => ({ type, item })));
-}
-
-async function importBrowserLogs() {
-  if (!remote || importing) return;
-  const destination = remote;
-  importing = true;
-  render();
-  try {
-    const count = await destination.copyMissing(getBrowserLogs());
-    notify(count ? 'Copied ' + count + ' browser logs to Firestore.' : 'These browser logs are already in Firestore.');
-  } catch (error) {
-    showSyncError(error);
-  } finally {
-    importing = false;
-    render();
-  }
+  const marker = 'streak.copied.' + firebaseConfig.projectId + '.' + workspace;
+  let copied = new Set();
+  try { copied = new Set(JSON.parse(localStorage.getItem(marker) || '[]')); }
+  catch { /* The import also checks existing Firestore documents. */ }
+  const keyFor = ({ type, item }) => type + '/' + item.id;
+  const logs = ['entries', 'tasks'].flatMap((type) =>
+    local[type].filter((item) => !item.id.startsWith('demo-')).map((item) => ({ type, item })))
+    .filter((log) => !copied.has(keyFor(log)));
+  if (!logs.length) return;
+  await destination.copyMissing(logs);
+  for (const log of logs) copied.add(keyFor(log));
+  try { localStorage.setItem(marker, JSON.stringify([...copied])); }
+  catch { /* Browser storage may be unavailable. */ }
 }
 
 async function requestNotifications() {
@@ -684,11 +747,7 @@ root.addEventListener('click', (event) => {
   if (type === 'goals') goalForm();
   if (type === 'export') safe(exportData);
   if (type === 'notifications') safe(requestNotifications);
-  if (type === 'cloud') {
-    if (key === 'import') safe(importBrowserLogs);
-    else if (key === 'retry') onAccount(cloudAccount);
-    else safe(() => key === 'in' ? cloud.signIn() : cloud.signOut());
-  }
+  if (type === 'cloud' && key === 'retry') safe(startSync);
   if (type === 'fresh') {
     const previous = data;
     data = { ...data, demo: false, entries: data.entries.filter((entry) => !entry.id.startsWith('demo-')),
@@ -735,7 +794,8 @@ go(location.hash.slice(1));
 setInterval(tick, 1000);
 setInterval(showDueReminders, 10000);
 if (firebaseConfig) {
-  connect(firebaseConfig, onAccount, showSyncError)
-    .then((firebase) => { cloud = firebase; cloud.watchAccount(); render(); })
-    .catch(showSyncError);
+  safe(startSync);
+  window.addEventListener('online', () => {
+    if (!remote && syncError) safe(startSync);
+  });
 }

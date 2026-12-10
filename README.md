@@ -8,10 +8,12 @@ Import this repository into Vercel at the repository root. The checked-in build 
 
 ## Firebase Spark
 
-1. Create a Spark project and a Firestore database in production mode. Enable Google sign-in in Authentication.
-2. Register a Firebase web app. In Vercel, open **Settings → Environment Variables** and add the four values below to **Production**. Select **Preview** too if you want Firebase in preview deployments. In Firebase, add each Vercel hostname you sign in from under **Authentication → Settings → Authorized domains**.
-3. Deploy or redeploy on Vercel so the build picks up the environment variables. Sign in once and copy your user UID from **Firebase Authentication → Users**. In the Firebase Firestore rules editor, paste the contents of `firestore.rules`, replace `REPLACE_WITH_YOUR_FIREBASE_UID` with your UID there, and publish. If you deploy rules with the Firebase CLI, make the same substitution in the rules file before deploying.
-4. Open **Settings → Sign in with Google** on each device. **Account & sync** shows whether Firestore is connected, along with your UID and any access error. If you saved logs before signing in, use **Copy browser logs to Firestore**. This copies entries and tasks from that browser, skipping samples and items whose IDs already exist in Firestore.
+1. Create a Spark project and a Firestore database in production mode. In **Authentication → Sign-in method**, enable **Anonymous**. Streak creates a browser identity in the background.
+2. Register a Firebase web app. In Vercel, open **Settings → Environment Variables** and add the four values below to **Production**. Select **Preview** too if you want Firebase in preview deployments. Redeploy after changing the variables.
+3. In the Firestore **Rules** tab, publish the contents of `firestore.rules`.
+4. Open **Settings → Sync** in each browser and copy its **Browser ID**. In Firestore's **Data** tab, create a document in the `syncDevices` collection with that Browser ID as its document ID. Add a string field named `workspace` with value `streak`. Approve each browser with the same workspace value. If you already have Firestore logs under `users/<old UID>`, use that old UID as the workspace value to keep those logs.
+
+Approved browsers sync automatically whenever the site is open and connected. The app copies earlier browser-only entries and tasks on first connection, skipping sample data and existing document IDs. Clearing browser data or moving to a new browser profile requires a new approval. To revoke access from a browser, delete its document from `syncDevices` in the Firebase console.
 
 | Vercel variable | Field in Firebase web app config |
 | --- | --- |
