@@ -1,4 +1,4 @@
-export const targets = { minutes: 240, calories: 2050, protein: 145 };
+export const targets = { minutes: 240, calories: 1800, protein: 70, water: 4 };
 export const storageKey = 'streak.dashboard.v1';
 export const quickSets = {
   push: { title: 'Push-ups', reps: 10 },
@@ -40,16 +40,30 @@ export function duration(minutes) {
   return hours ? hours + 'h' + (remainder ? ' ' + remainder + 'm' : '') : remainder + 'm';
 }
 
+export function normalizeGoals(saved) {
+  if (!saved || saved.water === undefined) {
+    return { ...targets, minutes: saved?.minutes ?? targets.minutes };
+  }
+  return { ...targets, ...saved };
+}
+
+export function entryType(entry) {
+  return entry.kind === 'food' && typeof entry.litres === 'number' ? 'water' : entry.kind;
+}
+
 export function totals(entries) {
   return entries.reduce((sum, entry) => {
     if (entry.kind === 'study') sum.seconds += entry.seconds;
     if (entry.kind === 'training') sum.sets += entry.mode === 'Run' ? 0 : entry.sets;
     if (entry.kind === 'food') {
-      sum.calories += entry.calories;
-      sum.protein += entry.protein;
+      if (entryType(entry) === 'water') sum.water += entry.litres;
+      else {
+        sum.calories += entry.calories;
+        sum.protein += entry.protein;
+      }
     }
     return sum;
-  }, { seconds: 0, sets: 0, calories: 0, protein: 0 });
+  }, { seconds: 0, sets: 0, calories: 0, protein: 0, water: 0 });
 }
 
 export function blank() {
@@ -70,6 +84,7 @@ export function sample() {
       entry('demo-3', 'training', quickSets.push.title, '08:20', { mode: 'Quick set', reps: quickSets.push.reps, sets: 1 }),
       entry('demo-4', 'training', quickSets.squat.title, '08:05', { mode: 'Quick set', reps: quickSets.squat.reps, sets: 1 }),
       entry('demo-5', 'food', 'Lunch and protein shake', '12:15', { calories: 760, protein: 55 }),
+      entry('demo-water', 'food', 'Water', '11:00', { litres: 0.75, calories: 0, protein: 0 }),
       ...[93, 155, 106, 205, 142, 174].map((minutes, index) =>
         entry('demo-week-' + index, 'study', 'GATE prep', '15:00',
           { seconds: minutes * 60, note: '' }, shiftDay(day, index - 6))),
@@ -85,7 +100,9 @@ export function sample() {
 export function loadLocal() {
   try {
     const previous = localStorage.getItem(storageKey);
-    return previous ? JSON.parse(previous) : sample();
+    if (!previous) return sample();
+    const saved = JSON.parse(previous);
+    return { ...saved, goals: normalizeGoals(saved.goals) };
   } catch {
     return blank();
   }

@@ -1,6 +1,6 @@
-# Streak
+# StreakRaj
 
-A desktop-first personal dashboard for study, training, nutrition, and tasks. The same interface adapts to a phone.
+A desktop-first personal dashboard for study, training, nutrition, water intake, and tasks. The same interface adapts to a phone.
 
 ## Vercel
 
@@ -8,7 +8,7 @@ Import this repository into Vercel at the repository root. The checked-in build 
 
 ## Firebase Spark
 
-1. Create a Spark project and a Firestore database in production mode. In **Authentication → Sign-in method**, enable **Anonymous**. Streak creates a browser identity in the background.
+1. Create a Spark project and a Firestore database in production mode. In **Authentication → Sign-in method**, enable **Anonymous**. StreakRaj creates a browser identity in the background.
 2. Register a Firebase web app. In Vercel, open **Settings → Environment Variables** and add the four values below to **Production**. Select **Preview** too if you want Firebase in preview deployments. Redeploy after changing the variables.
 3. In the Firestore **Rules** tab, publish the contents of `firestore.rules`.
 4. Open **Settings → Sync** in each browser and copy its **Browser ID**. In Firestore's **Data** tab, create a document in the `syncDevices` collection with that Browser ID as its document ID. Add a string field named `workspace` with value `streak`. Approve each browser with the same workspace value. If you already have Firestore logs under `users/<old UID>`, use that old UID as the workspace value to keep those logs.
@@ -29,4 +29,4 @@ Use the values from **Firebase Project settings → Your apps → SDK setup and 
 - Timestamp-based study timer with start, pause, resume, and finish. It survives reloads and uses a Firestore transaction for cross-device timer changes after Firebase is configured.
 - One-tap push-ups and squats, manual gym and calisthenics sets, manual runs, daily totals, and editable entries.
 - Tasks with deadlines and separate reminder times. This release checks reminders while the website is open. Background push delivery and Groq meal drafting are pending.
-- Editable food logs with calories and protein, a seven-day study view, and JSON export.
+- Editable food and water logs, daily goals for calories, protein, and water, a seven-day study view, and JSON export.

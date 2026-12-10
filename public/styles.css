@@ -100,6 +100,7 @@ h1 { font-family: Georgia, "Times New Roman", serif; font-size: clamp(40px, 4.3v
 .button.focus-secondary:hover { background: #ffffff35; }
 .quick { padding: 17px; }
 .quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
+.quick-tile:last-child { grid-column: 1 / -1; }
 .quick-tile { display: flex; align-items: center; gap: 9px; border: 1px solid #efecf3; background: #fbfafc; color: var(--ink); text-align: left; padding: 9px; border-radius: 10px; min-height: 61px; min-width: 0; }
 .quick-tile:hover { background: #f1ebfb; border-color: #e0d5f3; }
 .quick-tile strong, .quick-tile small { display: block; }
@@ -110,7 +111,8 @@ h1 { font-family: Georgia, "Times New Roman", serif; font-size: clamp(40px, 4.3v
 .small-icon.mint { background: #e0f4eb; color: #26765c; }
 .small-icon.peach { background: #faeadd; color: #a25333; }
 .small-icon.blue { background: #e6ebff; color: #454e9f; }
-.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 17px; }
+.small-icon.aqua { background: #dff3fa; color: #246b85; }
+.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 13px; margin-bottom: 17px; }
 .metric { padding: 13px 15px 12px; }
 .metric-label { color: #625b72; font-size: 12px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
 .metric .small-icon { width: 28px; height: 28px; flex-basis: 28px; }
@@ -125,6 +127,7 @@ h1 { font-family: Georgia, "Times New Roman", serif; font-size: clamp(40px, 4.3v
 .metric.lilac { --fill: #8965ce; }
 .metric.peach { --fill: #d9855c; }
 .metric.blue { --fill: #737bc8; }
+.metric.aqua { --fill: #388da8; }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 17px; align-items: start; }
 .detail-stack, .settings-grid { display: grid; gap: 15px; min-width: 0; }
 .detail, .chart { padding: 15px 17px; }
@@ -215,6 +218,7 @@ dialog form { padding: 17px 21px 20px; }
   .sample-control .text-button { min-height: 22px; }
   .hero-grid, .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .metric.aqua { grid-column: 1 / -1; }
   .focus { min-height: 193px; padding: 17px; }
   .quick { padding-block: 13px; }
   .quick-tile { min-height: 57px; }

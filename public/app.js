@@ -1,7 +1,7 @@
 import { icon } from './icons.js';
 import { firebaseConfig } from './config.js';
 import { connect } from './cloud.js';
-import { blank, loadLocal, storageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, targets, quickSets } from './model.js';
+import { blank, loadLocal, storageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
 
 const root = document.querySelector('#app');
 const editor = document.querySelector('#editor');
@@ -10,7 +10,6 @@ const pages = [
   ['today', 'Today'], ['study', 'Study'], ['training', 'Training'],
   ['food', 'Nutrition'], ['tasks', 'Tasks'], ['history', 'History'],
 ];
-const kinds = { study: 'Study', training: 'Training', food: 'Nutrition' };
 const foods = {
   'Protein oats · 100 g': [350, 26],
   'Plant protein shake · 1 serving': [140, 26],
@@ -40,6 +39,7 @@ const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, (characte
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
 const uid = () => crypto.randomUUID();
 const number = (value) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(value);
+const litres = (value) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }).format(value);
 const fmtDate = (value, format) => new Intl.DateTimeFormat('en-IN', format).format(new Date(value));
 const dayDate = (key) => key + 'T12:00:00';
 const time = (at) => fmtDate(at, { hour: 'numeric', minute: '2-digit' });
@@ -198,7 +198,7 @@ async function activateWorkspace() {
     subscriptions = [
       remote.watch('tasks', (tasks) => { data.tasks = tasks; render(); }),
       remote.watchValue('timer', (value) => { data.timer = value ?? null; render(); }),
-      remote.watchValue('goals', (value) => { data.goals = value ?? { ...targets }; render(); }),
+      remote.watchValue('goals', (value) => { data.goals = normalizeGoals(value); render(); }),
     ];
   } catch (error) {
     showSyncError(error);
@@ -223,7 +223,7 @@ function sidebar() {
     '<button type="button" aria-label="' + label + '" data-action="page:' + key + '" class="nav-item ' + (page === key ? 'active' : '') + '"'
     + (page === key ? ' aria-current="page"' : '') + '>' + icon(key, 19) + '<span>' + label + '</span></button>');
   return '<aside class="sidebar"><a class="brand" href="#today"><span class="brand-mark">' + icon('logo', 19)
-    + '</span><span>streak<span class="brand-period">.</span></span></a>'
+    + '</span><span>streakraj<span class="brand-period">.</span></span></a>'
     + '<nav aria-label="Main navigation">' + items.join('') + '</nav>'
     + '<div class="sidebar-bottom">'
     + action('Settings', 'page:settings', 'settings', 'nav-item' + (page === 'settings' ? ' active' : ''), 'aria-label="Settings"')
@@ -260,6 +260,7 @@ function quickCard() {
     [quickSets.squat.title, 'Log ' + quickSets.squat.reps + ' reps', 'quick:squat', 'training', 'mint'],
     ['Add food', 'Log a meal', 'entry:food', 'food', 'peach'],
     ['Add task', 'Set a deadline', 'task:new', 'tasks', 'blue'],
+    ['Add water', 'Log litres', 'entry:water', 'water', 'aqua'],
   ];
   return '<section class="panel quick"><h2>Quick log</h2><div class="quick-grid">'
     + options.map(([label, sub, callback, glyph, color]) =>
@@ -277,6 +278,7 @@ function metrics(entries) {
     ['Training', sum.sets + ' ' + setLabel, entries.filter((entry) => entry.kind === 'training').length + ' exercise logs', null, 'training', 'mint'],
     ['Calories', number(sum.calories) + ' <em>kcal</em>', 'Goal ' + number(data.goals.calories) + ' kcal', sum.calories / data.goals.calories, 'fire', 'peach'],
     ['Protein', number(sum.protein) + ' <em>g</em>', 'Goal ' + number(data.goals.protein) + ' g', sum.protein / data.goals.protein, 'protein', 'blue'],
+    ['Water', litres(sum.water) + ' <em>L</em>', 'Goal ' + litres(data.goals.water) + ' L', sum.water / data.goals.water, 'water', 'aqua'],
   ];
   return '<section class="metric-grid" aria-label="Day summary">' + values.map(([label, amount, sub, progress, glyph, color]) =>
     '<article class="panel metric ' + color + '"><div class="metric-label"><span class="small-icon ' + color + '">'
@@ -287,6 +289,7 @@ function metrics(entries) {
 
 function summary(entry) {
   if (entry.kind === 'study') return duration(Math.floor(entry.seconds / 60)) + (entry.note ? ' · ' + entry.note : '');
+  if (entryType(entry) === 'water') return litres(entry.litres) + ' L';
   if (entry.kind === 'food') return number(entry.calories) + ' kcal · ' + number(entry.protein) + ' g protein';
   if (entry.mode === 'Run') return number(entry.distance) + ' km · ' + duration(entry.minutes);
   if (entry.hold) return entry.sets + ' × ' + entry.hold + ' sec hold · ' + entry.mode;
@@ -295,9 +298,9 @@ function summary(entry) {
 
 function entryRows(entries) {
   if (!entries.length) return '<p class="empty">No entries logged for this day.</p>';
-  const colors = { study: 'lilac', food: 'peach', training: 'mint' };
+  const colors = { study: 'lilac', food: 'peach', training: 'mint', water: 'aqua' };
   return '<ul class="rows">' + entries.map((entry) =>
-    '<li><span class="small-icon ' + colors[entry.kind] + '">' + icon(entry.kind, 17) + '</span>'
+    '<li><span class="small-icon ' + colors[entryType(entry)] + '">' + icon(entryType(entry), 17) + '</span>'
     + '<button type="button" class="row-title" data-action="edit:' + escape(entry.id) + '"><strong>' + escape(entry.title)
     + '</strong><small>' + escape(summary(entry)) + '</small></button><span class="row-time">' + time(entry.at)
     + '</span>' + iconButton('Edit ' + escape(entry.title), 'edit:' + escape(entry.id), 'edit') + '</li>').join('') + '</ul>';
@@ -345,7 +348,7 @@ function todayPage(entries) {
 function sectionPage(entries) {
   if (page === 'tasks') return panel('Your tasks', taskRows(tasksOrdered()), action('New task', 'task:new', 'plus', 'button primary'));
   if (page === 'history') return '<div class="detail-grid">' + panel('Activity log', entryRows(entries)) + chart() + '</div>';
-  const filtered = entries.filter((entry) => entry.kind === page);
+  const filtered = entries.filter((entry) => entryType(entry) === page);
   const buttons = action(page === 'study' ? 'Log study' : page === 'food' ? 'Log food' : 'Log exercise', 'entry:' + page, 'plus', 'button primary');
   if (page === 'study') {
     const subjects = new Map();
@@ -359,11 +362,14 @@ function sectionPage(entries) {
       + panel('Study by subject · 7 days', breakdown(subjects, (seconds) => duration(Math.floor(seconds / 60)))) + '</div>';
   }
   if (page === 'food') {
-    const sum = totals(filtered);
+    const waterEntries = entries.filter((entry) => entryType(entry) === 'water');
+    const sum = totals([...filtered, ...waterEntries]);
     const macros = new Map([
       ['Calories', number(sum.calories) + ' kcal'], ['Protein', number(sum.protein) + ' g'],
+      ['Water', litres(sum.water) + ' / ' + litres(data.goals.water) + ' L'],
     ]);
-    return '<div class="detail-grid">' + panel('Meals', entryRows(filtered), buttons)
+    return '<div class="detail-grid"><div class="detail-stack">' + panel('Meals', entryRows(filtered), buttons)
+      + panel('Water log', entryRows(waterEntries), action('Log water', 'entry:water', 'plus', 'button primary')) + '</div>'
       + panel('Daily intake', breakdown(macros, (amount) => amount)) + '</div>';
   }
   const reps = new Map();
@@ -386,7 +392,7 @@ function settingsPage() {
     ? '<p>Add a Firestore document at <code>syncDevices/' + escape(deviceId)
       + '</code> with a string field <code>workspace</code>. Use the same value on every browser.</p>' : '';
   return '<div class="settings-grid">' + panel('Daily goals', '<p>Study ' + duration(data.goals.minutes) + ' · ' + number(data.goals.calories) + ' kcal · '
-    + number(data.goals.protein) + ' g protein</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
+    + number(data.goals.protein) + ' g protein · ' + litres(data.goals.water) + ' L water</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
     + panel('Sync', '<p>' + syncStatus + '</p>'
       + (deviceId ? '<p>Browser ID <code>' + escape(deviceId) + '</code></p>' : '') + approval
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
@@ -458,11 +464,13 @@ function getDate(fields, key) {
 }
 
 function entryForm(kind, item) {
-  const base = field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
+  const base = kind === 'water' ? '' : field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
     'title', item?.title, { required: true });
   const timestamp = item?.at ?? (day === dateKey() ? Date.now() : new Date(dayDate(day)).getTime());
   let fields;
-  if (kind === 'study') {
+  if (kind === 'water') {
+    fields = numeric('Water (L)', 'litres', item?.litres, { min: 0.001, step: 0.001 });
+  } else if (kind === 'study') {
     fields = field('Topic or notes', 'note', item?.note) + numeric('Minutes studied', 'minutes',
       item ? Math.floor(item.seconds / 60) : '', { step: 1, min: 0 });
   } else if (kind === 'food') {
@@ -482,14 +490,19 @@ function entryForm(kind, item) {
       + numeric('Minutes', 'minutes', item?.minutes, { min: 1, step: 1 }) + '</div>';
   }
 
-  openForm((item ? 'Edit ' : 'Log ') + { study: 'study session', food: 'food', training: 'exercise' }[kind],
+  openForm((item ? 'Edit ' : 'Log ') + { study: 'study session', food: 'food', training: 'exercise', water: 'water' }[kind],
     base + fields + field('Logged at', 'at', localInput(timestamp), { type: 'datetime-local', required: true }),
     async (values) => {
-      const title = getText(values, 'title');
+      const title = kind === 'water' ? 'Water' : getText(values, 'title');
       const at = getDate(values, 'at');
       const readNumber = (key) => Number(values.get(key) || 0);
       const entry = { ...(kind === 'food' ? item : undefined), id: item?.id ?? uid(), title, at, kind };
-      if (kind === 'study') {
+      if (kind === 'water') {
+        entry.litres = readNumber('litres');
+        if (!Number.isFinite(entry.litres) || entry.litres <= 0) throw new Error('Enter an amount greater than zero.');
+        // Use the existing nutrition document format so approved browsers can sync water with the published rules.
+        Object.assign(entry, { kind: 'food', calories: 0, protein: 0 });
+      } else if (kind === 'study') {
         entry.seconds = readNumber('minutes') * 60 + (item ? item.seconds % 60 : 0);
         if (entry.seconds <= 0) throw new Error('Enter the time you studied.');
         entry.note = getText(values, 'note');
@@ -584,9 +597,10 @@ function alterTimer(mode) {
 function goalForm() {
   openForm('Edit daily goals', numeric('Study minutes', 'minutes', data.goals.minutes, { step: 1, min: 1 })
     + numeric('Calories (kcal)', 'calories', data.goals.calories, { step: 1, min: 1 })
-    + numeric('Protein (g)', 'protein', data.goals.protein, { min: 1 }), async (values) => {
+    + numeric('Protein (g)', 'protein', data.goals.protein, { min: 1 })
+    + numeric('Water (L)', 'water', data.goals.water, { min: 0.001, step: 0.001 }), async (values) => {
     if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
-    const newGoals = Object.fromEntries(['minutes', 'calories', 'protein'].map((key) => [key, Number(values.get(key))]));
+    const newGoals = Object.fromEntries(['minutes', 'calories', 'protein', 'water'].map((key) => [key, Number(values.get(key))]));
     if (remote) await remote.goals(newGoals);
     else { data.goals = newGoals; persist(); }
     notify('Daily goals saved');
@@ -646,7 +660,7 @@ async function exportData() {
   const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = 'streak-' + dateKey() + '.json';
+  anchor.download = 'streakraj-' + dateKey() + '.json';
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -682,8 +696,8 @@ const notificationWorker = 'serviceWorker' in navigator
 async function showSystemReminder(title, tag) {
   const worker = await notificationWorker;
   try {
-    if (worker?.active) await worker.showNotification('Streak reminder', { body: title, tag });
-    else new Notification('Streak reminder', { body: title, tag });
+    if (worker?.active) await worker.showNotification('StreakRaj reminder', { body: title, tag });
+    else new Notification('StreakRaj reminder', { body: title, tag });
   } catch { /* The in-page reminder remains available. */ }
 }
 
@@ -715,7 +729,7 @@ root.addEventListener('click', (event) => {
   if (type === 'pick') return pickDay(key);
   if (type === 'edit') {
     const item = data.entries.find((entry) => entry.id === key);
-    if (item) entryForm(item.kind, item);
+    if (item) entryForm(entryType(item), item);
     return;
   }
   if (type === 'entry') return entryForm(key);
@@ -763,7 +777,8 @@ root.addEventListener('click', (event) => {
   if (type === 'add') {
     openForm('Quick add', '<div class="quick-menu">'
       + action('Study session', 'choose:study', 'study') + action('Exercise', 'choose:training', 'training')
-      + action('Food', 'choose:food', 'food') + action('Task', 'choose:tasks', 'tasks') + '</div>', null);
+      + action('Food', 'choose:food', 'food') + action('Task', 'choose:tasks', 'tasks')
+      + action('Water', 'choose:water', 'water') + '</div>', null);
     editor.querySelector('.form-actions').hidden = true;
     editor.querySelector('.quick-menu').onclick = (event) => {
       const kind = event.target.closest('button')?.dataset.action.split(':')[1];
