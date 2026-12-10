@@ -25,16 +25,16 @@ export async function connect(config) {
     forWorkspace(workspace, onError) {
       const ref = (type, id) => firestore.doc(db, 'users', workspace, type, id);
       const collection = (type) => firestore.collection(db, 'users', workspace, type);
-      const watch = (type, callback) => firestore.onSnapshot(collection(type),
-        (snapshot) => callback(snapshot.docs.map((doc) => doc.data())), onError);
+      const watch = (type, callback, onWatchError = onError) => firestore.onSnapshot(collection(type),
+        (snapshot) => callback(snapshot.docs.map((doc) => doc.data())), onWatchError);
 
       return {
         watch,
-        watchEntries(start, end, callback) {
+        watchEntries(start, end, callback, onWatchError = onError) {
           const query = firestore.query(collection('entries'),
             firestore.where('at', '>=', start), firestore.where('at', '<', end));
           return firestore.onSnapshot(query, { includeMetadataChanges: true },
-            (snapshot) => callback(snapshot.docs.map((doc) => doc.data()), snapshot.metadata), onError);
+            (snapshot) => callback(snapshot.docs.map((doc) => doc.data()), snapshot.metadata), onWatchError);
         },
         watchValue(id, callback) {
           return firestore.onSnapshot(ref('settings', id), (snapshot) => callback(snapshot.data()?.value), onError);
@@ -64,11 +64,14 @@ export async function connect(config) {
           });
         },
         async export() {
-          const [entries, tasks] = await Promise.all([
-            firestore.getDocs(collection('entries')),
-            firestore.getDocs(collection('tasks')),
-          ]);
-          return { entries: entries.docs.map((doc) => doc.data()), tasks: tasks.docs.map((doc) => doc.data()) };
+          const types = ['entries', 'tasks', 'habits', 'habitChecks'];
+          const snapshots = await Promise.all(types.map((type) => firestore.getDocs(collection(type))
+            .catch((error) => {
+              if (error.code === 'permission-denied' && (type === 'habits' || type === 'habitChecks')) return null;
+              throw error;
+            })));
+          return Object.fromEntries(types.map((type, index) =>
+            [type, snapshots[index]?.docs.map((doc) => doc.data()) ?? []]));
         },
       };
     },

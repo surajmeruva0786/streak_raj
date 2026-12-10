@@ -30,3 +30,4 @@ Use the values from **Firebase Project settings → Your apps → SDK setup and 
 - One-tap push-ups and squats, manual gym and calisthenics sets, manual runs, daily totals, and editable entries.
 - Tasks with deadlines and separate reminder times. This release checks reminders while the website is open. Background push delivery and Groq meal drafting are pending.
 - Editable food and water logs, daily goals for calories, protein, and water, a seven-day study view, and JSON export.
+- Habits with scheduled weekdays, manual check-ins or automatic completion from study, water, and gym logs, current and best streaks, and editable monthly history. Habit days reset at midnight in India. Publish the updated `firestore.rules` for habit sync, then reload the app. Existing approved browsers use the same workspace.

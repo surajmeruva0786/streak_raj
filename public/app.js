@@ -2,12 +2,13 @@ import { icon } from './icons.js';
 import { firebaseConfig } from './config.js';
 import { connect } from './cloud.js';
 import { blank, loadLocal, storageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
+import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays } from './habits.js';
 
 const root = document.querySelector('#app');
 const editor = document.querySelector('#editor');
 const toast = document.querySelector('#toast');
 const pages = [
-  ['today', 'Today'], ['study', 'Study'], ['training', 'Training'],
+  ['today', 'Today'], ['habits', 'Habits'], ['study', 'Study'], ['training', 'Training'],
   ['food', 'Nutrition'], ['tasks', 'Tasks'], ['history', 'History'],
 ];
 const foods = {
@@ -34,6 +35,16 @@ let formHandler;
 let toastAction;
 let savePending = false;
 let lastToday = dateKey();
+let lastHabitDay = habitDay();
+let selectedHabit;
+let selectedMonth;
+let habitSyncError = '';
+let linkedEntries = [];
+let linkedSubscription;
+let linkedRange;
+let linkedLoading = false;
+const loadedHabitCollections = new Set();
+const habitMilestones = [7, 30, 100, 365];
 
 const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
@@ -139,6 +150,13 @@ function stopWorkspace() {
   subscriptions = [];
   entrySubscription?.();
   entrySubscription = undefined;
+  linkedSubscription?.();
+  linkedSubscription = undefined;
+  linkedRange = undefined;
+  linkedLoading = false;
+  linkedEntries = [];
+  loadedHabitCollections.clear();
+  habitSyncError = '';
   if (remote) data = loadLocal();
   remote = undefined;
   activeWorkspace = undefined;
@@ -189,7 +207,7 @@ async function activateWorkspace() {
   render();
   try {
     const destination = cloud.forWorkspace(workspace, showSyncError);
-    await copyBrowserLogs(destination, workspace);
+    await copyBrowserLogs(destination, workspace, ['entries', 'tasks']);
     if (approvedWorkspace !== workspace) return;
     remote = destination;
     activeWorkspace = workspace;
@@ -199,13 +217,53 @@ async function activateWorkspace() {
       remote.watch('tasks', (tasks) => { data.tasks = tasks; render(); }),
       remote.watchValue('timer', (value) => { data.timer = value ?? null; render(); }),
       remote.watchValue('goals', (value) => { data.goals = normalizeGoals(value); render(); }),
+      ...['habits', 'habitChecks'].map((type) => remote.watch(type, (items) => {
+        data[type] = items;
+        loadedHabitCollections.add(type);
+        if (type === 'habits') watchLinkedEntries();
+        render();
+      }, showHabitSyncError)),
     ];
+    copyBrowserLogs(destination, workspace, ['habits', 'habitChecks']).catch((error) => {
+      if (remote === destination) showHabitSyncError(error);
+    });
   } catch (error) {
     showSyncError(error);
   } finally {
     activating = false;
     render();
     if (approvedWorkspace && approvedWorkspace !== workspace) safe(activateWorkspace);
+  }
+}
+
+function showHabitSyncError(error) {
+  habitSyncError = error.code === 'permission-denied'
+    ? 'Publish the updated Firestore rules to sync habits, then reload this page.'
+    : error.message || 'Habit sync is temporarily unavailable.';
+  render();
+}
+
+function watchLinkedEntries() {
+  if (!remote) return;
+  const dates = data.habits.flatMap((habit) => habit.versions)
+    .filter((version) => version.source !== 'manual').map((version) => version.from).sort();
+  const today = habitDay();
+  const first = dates[0];
+  const range = first && first <= today ? first + '/' + today : '';
+  if (range === linkedRange) return;
+  linkedRange = range;
+  linkedSubscription?.();
+  linkedEntries = [];
+  linkedLoading = Boolean(range);
+  if (range) {
+    linkedSubscription = remote.watchEntries(dayStart(first), dayStart(moveHabitDay(today, 1)), (entries) => {
+      linkedEntries = entries;
+      linkedLoading = false;
+      render();
+    }, (error) => {
+      linkedLoading = false;
+      showHabitSyncError(error);
+    });
   }
 }
 
@@ -235,9 +293,9 @@ function toolbar() {
   const today = day === dateKey();
   return '<header class="topbar"><span class="breadcrumb">Workspace <span>/</span> <strong>'
     + (pages.find(([key]) => key === page)?.[1] || 'Settings') + '</strong></span>'
-    + '<div class="toolbar-actions"><div class="day-picker">'
+    + '<div class="toolbar-actions">' + (page === 'habits' ? '' : '<div class="day-picker">'
     + iconButton('Previous day', 'date:prev', 'left') + action(today ? 'Today' : shortDate(dayDate(day)), 'date:today', 'calendar', 'date-current', 'title="Jump to today"')
-    + iconButton('Next day', 'date:next', 'right') + '</div>'
+    + iconButton('Next day', 'date:next', 'right') + '</div>')
     + action('Quick add', 'add', 'plus', 'button primary') + '</div></header>';
 }
 
@@ -337,15 +395,137 @@ function panel(title, body, control = '') {
   return '<section class="panel detail"><div class="panel-title"><h2>' + title + '</h2>' + control + '</div>' + body + '</section>';
 }
 
+function habitContext() {
+  return {
+    today: habitDay(),
+    checks: new Set(data.habitChecks.map(({ id }) => id)),
+    activity: indexHabitEntries(remote ? linkedEntries : data.entries),
+  };
+}
+
+function habitsWaiting() {
+  return Boolean(remote && loadedHabitCollections.size < 2);
+}
+
+function habitProgress(state) {
+  if (state.source === 'manual') return state.status === 'done' ? 'Done' : 'Ready to check in';
+  if (linkedLoading) return 'Loading linked logs…';
+  if (state.source === 'study') return duration(Math.floor(state.amount)) + ' / ' + duration(state.target);
+  if (state.source === 'water') return litres(state.amount) + ' / ' + litres(state.target) + ' L';
+  return state.status === 'done' ? 'Gym session logged' : 'Log a gym session';
+}
+
+function habitToggle(habit, onDay, state) {
+  if (state.source !== 'manual') return state.status === 'done' && !linkedLoading
+    ? '<span class="habit-done">' + icon('check', 16) + ' Done</span>' : '';
+  const done = state.status === 'done';
+  return action(done ? 'Undo' : 'Done', 'habit-check:' + habit.id + ':' + onDay,
+    done ? null : 'check', done ? 'text-button' : 'button primary',
+    'aria-label="' + (done ? 'Undo ' : 'Complete ') + escape(habit.title) + '"');
+}
+
+function todayHabits() {
+  const link = action('All habits', 'page:habits', 'arrow', 'text-button');
+  if (habitSyncError || habitsWaiting()) {
+    return panel('Habits today', '<p class="empty">' + escape(habitSyncError || 'Loading habits…') + '</p>', link);
+  }
+  const { today, checks, activity } = habitContext();
+  const due = data.habits.filter((habit) => !habit.archivedOn)
+    .map((habit) => ({ habit, state: habitState(habit, today, today, checks, activity) }))
+    .filter(({ state }) => state.status !== 'off')
+    .sort((a, b) => Number(a.state.status === 'done') - Number(b.state.status === 'done'));
+  if (!due.length) {
+    const active = data.habits.some((habit) => !habit.archivedOn);
+    return panel('Habits today', '<p class="empty">' + (active ? 'No habits scheduled today.' : 'Create a habit to start a streak.') + '</p>',
+      active ? link : action('New habit', 'habit:new', 'plus', 'button primary'));
+  }
+  return panel('Habits today', '<ul class="rows habit-rows">' + due.map(({ habit, state }) =>
+    '<li><span class="small-icon ' + (state.status === 'done' && !(linkedLoading && state.source !== 'manual') ? 'mint' : 'lilac') + '">'
+    + icon(state.status === 'done' ? 'check' : 'habits', 17) + '</span>'
+    + '<button type="button" class="row-title" data-action="habit:view:' + habit.id + '"><strong>' + escape(habit.title)
+    + '</strong><small>' + escape(habitProgress(state)) + '</small></button>'
+    + habitToggle(habit, today, state) + '</li>').join('') + '</ul>', link);
+}
+
+const monthFormat = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+function habitCalendar(habit, { today, checks, activity }) {
+  const month = selectedMonth || today.slice(0, 7);
+  const first = month + '-01';
+  const next = moveHabitDay(moveHabitDay(first, 32).slice(0, 7) + '-01', -1);
+  const pad = (weekday(first) + 6) % 7;
+  const days = Number(next.slice(8));
+  const labels = { off: 'Off day', future: 'Scheduled', done: 'Done', due: 'Due', missed: 'Missed' };
+  const cells = Array.from({ length: days }, (_, index) => {
+    const date = moveHabitDay(first, index);
+    const state = habitState(habit, date, today, checks, activity);
+    const waiting = linkedLoading && state.source && state.source !== 'manual' && date <= today;
+    const status = waiting ? 'future' : state.status;
+    const label = date + ', ' + (waiting ? 'Loading linked logs' : labels[status]);
+    const mark = state.source === 'manual' && date <= today && status !== 'off';
+    const css = 'habit-day ' + status;
+    return mark ? '<button type="button" class="' + css + '" data-action="habit-check:' + habit.id + ':' + date
+      + '" title="' + label + '" aria-label="' + label + ', click to ' + (status === 'done' ? 'undo' : 'mark done') + '">'
+      + (index + 1) + '</button>' : '<span class="' + css + '" title="' + label + '" aria-label="' + label + '">' + (index + 1) + '</span>';
+  });
+  return '<div class="habit-calendar"><div class="habit-month">'
+    + action('Previous month', 'habit-month:prev', 'left', 'button', 'aria-label="Previous month" '
+      + (month <= habit.versions[0].from.slice(0, 7) ? 'disabled' : ''))
+    + '<strong>' + monthFormat.format(new Date(first + 'T00:00:00Z')) + '</strong>'
+    + action('Next month', 'habit-month:next', 'right', 'button', 'aria-label="Next month" '
+      + (month >= today.slice(0, 7) ? 'disabled' : ''))
+    + '</div><div class="habit-days">' + [...weekdays.slice(1), weekdays[0]].map((label) => '<small>' + label + '</small>').join('')
+    + '<span aria-hidden="true"></span>'.repeat(pad) + cells.join('') + '</div>'
+    + '<p class="habit-key"><span class="habit-done">Done</span><span class="habit-missed">Missed</span><span>Off day</span></p></div>';
+}
+
+function habitsPage() {
+  const create = action('New habit', 'habit:new', 'plus', 'button primary');
+  if (habitSyncError || habitsWaiting()) {
+    return panel('Your habits', '<p class="empty">' + escape(habitSyncError || 'Loading habits…') + '</p>');
+  }
+  const habits = [...data.habits].sort((a, b) => Number(Boolean(a.archivedOn)) - Number(Boolean(b.archivedOn))
+    || a.title.localeCompare(b.title));
+  if (!habits.length) return panel('Your habits', '<p class="empty">Create a habit to start tracking your streak.</p>', create);
+  const context = habitContext();
+  const { today, checks, activity } = context;
+  const habit = habits.find((item) => item.id === selectedHabit) || habits[0];
+  const state = habitState(habit, today, today, checks, activity);
+  const usesLinkedLogs = habit.versions.some((version) => version.source !== 'manual');
+  const loading = linkedLoading && usesLinkedLogs;
+  const stats = habitStats(habit, today, checks, activity);
+  const schedule = scheduleOn(habit, habit.archivedOn || today);
+  const pending = habit.versions.at(-1).from > today && !habit.archivedOn;
+  const milestone = !loading && !habit.archivedOn && state.status === 'done' && habitMilestones.includes(stats.current)
+    ? '<p class="habit-milestone">' + icon('fire', 19) + ' ' + stats.current + ' scheduled days in a row!</p>' : '';
+  return '<div class="detail-grid habit-layout">' + panel('Your habits', '<ul class="rows habit-rows">' + habits.map((item) => {
+    const current = habitState(item, today, today, checks, activity);
+    const note = item.archivedOn ? 'Archived' : current.status === 'off' ? 'Off today' : habitProgress(current);
+    return '<li><button type="button" class="row-title habit-picker" data-action="habit:view:' + item.id
+      + '" aria-pressed="' + (item.id === habit.id) + '"><strong>' + escape(item.title)
+      + '</strong><small>' + escape(note) + '</small></button></li>';
+  }).join('') + '</ul>', create) + panel(escape(habit.title),
+    '<div class="habit-details"><p>' + sources[schedule.source] + ' · '
+    + (schedule.days.length === 7 ? 'Daily' : schedule.days.map((day) => weekdays[day]).join(', '))
+    + (pending ? ' · Changes start tomorrow' : '') + '</p>'
+    + '<dl class="habit-stats">' + [['Current streak', stats.current], ['Best streak', stats.best], ['Completed days', stats.completed]]
+      .map(([label, value]) => '<div><dt>' + label + '</dt><dd>' + (loading ? '…' : value) + '</dd></div>').join('') + '</dl>'
+    + milestone + (habit.archivedOn ? '<p>Archived</p>' : state.status === 'off' ? '<p>Off today</p>'
+      : '<div class="habit-current"><span>' + escape(habitProgress(state)) + '</span>' + habitToggle(habit, today, state) + '</div>')
+    + habitCalendar(habit, context)
+    + (habit.archivedOn ? '' : action('Archive habit', 'habit:archive:' + habit.id, null, 'text-button')) + '</div>',
+    habit.archivedOn ? '' : action('Edit habit', 'habit:edit:' + habit.id, 'edit', 'text-button')) + '</div>';
+}
+
 function todayPage(entries) {
   return '<div class="hero-grid">' + focusCard() + quickCard() + '</div>' + metrics(entries)
-    + '<div class="detail-grid">' + panel('Activity log', entryRows(entries.slice(0, 6)),
-      action('View history', 'page:history', 'arrow', 'text-button'))
+    + '<div class="detail-grid"><div class="detail-stack">' + todayHabits() + panel('Activity log', entryRows(entries.slice(0, 6)),
+      action('View history', 'page:history', 'arrow', 'text-button')) + '</div>'
     + '<div class="detail-stack">' + panel('Upcoming tasks', taskRows(tasksOrdered().filter((task) => !task.done).slice(0, 3)),
       action('View all', 'page:tasks', 'arrow', 'text-button')) + chart() + '</div></div>';
 }
 
 function sectionPage(entries) {
+  if (page === 'habits') return habitsPage();
   if (page === 'tasks') return panel('Your tasks', taskRows(tasksOrdered()), action('New task', 'task:new', 'plus', 'button primary'));
   if (page === 'history') return '<div class="detail-grid">' + panel('Activity log', entryRows(entries)) + chart() + '</div>';
   const filtered = entries.filter((entry) => entryType(entry) === page);
@@ -406,7 +586,7 @@ function settingsPage() {
 function render() {
   const current = page === 'today' ? 'Today' : pages.find(([key]) => key === page)?.[1] || 'Settings';
   const title = page === 'today' && day === dateKey() ? 'Today, Suraj.' : current;
-  const date = dateLabel(dayDate(day));
+  const date = dateLabel(dayDate(page === 'habits' ? habitDay() : day));
   const entries = getEntries();
   root.innerHTML = sidebar() + '<div class="workspace">' + toolbar() + '<main id="main">'
     + '<div class="page-heading"><div><div class="date-label">' + escape(date) + '</div><h1>' + title + '</h1></div>'
@@ -607,6 +787,71 @@ function goalForm() {
   });
 }
 
+function habitForm(habit) {
+  if (habitSyncError || habitsWaiting()) return notify(habitSyncError || 'Wait for habits to sync.');
+  const schedule = habit?.versions.at(-1);
+  const checked = schedule?.days ?? everyDay;
+  const options = [...everyDay.slice(1), 0].map((day) =>
+    '<label><input type="checkbox" name="habitDay" value="' + day + '"' + (checked.includes(day) ? ' checked' : '')
+    + '><span>' + weekdays[day] + '</span></label>').join('');
+  openForm(habit ? 'Edit habit' : 'New habit', field('Habit name', 'title', habit?.title, { required: true, placeholder: 'Practise Japanese' })
+    + '<fieldset class="habit-weekdays"><legend>Scheduled days</legend>' + options + '</fieldset>'
+    + select('How it counts', 'source', Object.values(sources), sources[schedule?.source || 'manual'])
+    + '<div data-goal="study">' + numeric('Study minutes', 'studyGoal', schedule?.source === 'study' ? schedule.target : 120, { min: 1, step: 1 }) + '</div>'
+    + '<div data-goal="water">' + numeric('Litres of water', 'waterGoal', schedule?.source === 'water' ? schedule.target : data.goals.water, { min: 0.001, step: 0.001 }) + '</div>'
+    + (habit ? '<p class="empty">Schedule and target changes take effect tomorrow in India.</p>' : ''),
+  async (values) => {
+    const days = values.getAll('habitDay').map(Number).sort((a, b) => a - b);
+    if (!days.length) throw new Error('Choose at least one scheduled day.');
+    const source = Object.keys(sources).find((key) => sources[key] === values.get('source'));
+    const target = source === 'study' || source === 'water' ? Number(values.get(source + 'Goal')) : 1;
+    if (!Number.isFinite(target) || target <= 0) throw new Error('Enter a target greater than zero.');
+    const latest = habit && data.habits.find((item) => item.id === habit.id);
+    if (habit && (!latest || latest.archivedOn)) throw new Error('This habit was archived on another device.');
+    const next = updateHabit(latest, latest?.id || uid(), getText(values, 'title'), { days, source, target }, habitDay());
+    await put('habits', next);
+    selectedHabit = next.id;
+    selectedMonth = undefined;
+    go('habits');
+    notify(habit ? 'Habit updated' : 'Habit created');
+  }, { submit: habit ? 'Save' : 'Create habit' });
+  const form = editor.querySelector('form');
+  const setFields = () => {
+    for (const group of form.querySelectorAll('[data-goal]')) {
+      group.hidden = sources[group.dataset.goal] !== form.elements.source.value;
+      group.querySelector('input').disabled = group.hidden;
+    }
+  };
+  form.elements.source.addEventListener('change', setFields);
+  setFields();
+}
+
+async function toggleHabitCheck(habit, onDay) {
+  if (!habit || habitSyncError || habitsWaiting()) return;
+  const { today, checks, activity } = habitContext();
+  const state = habitState(habit, onDay, today, checks, activity);
+  if (state.source !== 'manual' || onDay > today || state.status === 'off') return;
+  const check = { id: checkId(habit, onDay), habitId: habit.id, day: onDay };
+  if (state.status === 'done') {
+    await remove('habitChecks', check.id);
+    notify('Check-in removed', () => put('habitChecks', check));
+  } else {
+    await put('habitChecks', check);
+    checks.add(check.id);
+    const { current } = habitStats(habit, today, checks, activity);
+    const message = onDay === today && habitMilestones.includes(current)
+      ? habit.title + ' · ' + current + ' scheduled days in a row!'
+      : habit.title + ' completed';
+    notify(message, () => remove('habitChecks', check.id));
+  }
+}
+
+async function archiveHabit(habit) {
+  if (!habit || habit.archivedOn) return;
+  await put('habits', { ...habit, archivedOn: habitDay() });
+  notify('Habit archived', () => put('habits', habit));
+}
+
 async function submitForm(save) {
   if (savePending) return;
   const submit = editor.querySelector('[type="submit"]');
@@ -665,20 +910,22 @@ async function exportData() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function copyBrowserLogs(destination, workspace) {
+async function copyBrowserLogs(destination, workspace, types) {
   const local = loadLocal();
   const marker = 'streak.copied.' + firebaseConfig.projectId + '.' + workspace;
   let copied = new Set();
   try { copied = new Set(JSON.parse(localStorage.getItem(marker) || '[]')); }
   catch { /* The import also checks existing Firestore documents. */ }
   const keyFor = ({ type, item }) => type + '/' + item.id;
-  const logs = ['entries', 'tasks'].flatMap((type) =>
+  const logs = types.flatMap((type) =>
     local[type].filter((item) => !item.id.startsWith('demo-')).map((item) => ({ type, item })))
     .filter((log) => !copied.has(keyFor(log)));
   if (!logs.length) return;
   await destination.copyMissing(logs);
-  for (const log of logs) copied.add(keyFor(log));
-  try { localStorage.setItem(marker, JSON.stringify([...copied])); }
+  try {
+    const latest = JSON.parse(localStorage.getItem(marker) || '[]');
+    localStorage.setItem(marker, JSON.stringify([...new Set([...latest, ...logs.map(keyFor)])]));
+  }
   catch { /* Browser storage may be unavailable. */ }
 }
 
@@ -723,7 +970,26 @@ function showDueReminders() {
 root.addEventListener('click', (event) => {
   const command = event.target.closest('[data-action]')?.dataset.action;
   if (!command) return;
-  const [type, key] = command.split(':');
+  const [type, key, detail] = command.split(':');
+  if (type === 'habit') {
+    const habit = data.habits.find((item) => item.id === detail);
+    if (key === 'new' || key === 'edit') return habitForm(habit);
+    if (key === 'archive') return safe(() => archiveHabit(habit));
+    if (key === 'view') {
+      selectedHabit = detail;
+      selectedMonth = undefined;
+      return go('habits');
+    }
+  }
+  if (type === 'habit-check') {
+    const habit = data.habits.find((item) => item.id === key);
+    return safe(() => toggleHabitCheck(habit, detail));
+  }
+  if (type === 'habit-month') {
+    const month = selectedMonth || habitDay().slice(0, 7);
+    selectedMonth = moveHabitDay(month + '-01', key === 'prev' ? -1 : 32).slice(0, 7);
+    return render();
+  }
   if (type === 'page') return go(key);
   if (type === 'date') return pickDay(key === 'today' ? dateKey() : shiftDay(day, key === 'prev' ? -1 : 1));
   if (type === 'pick') return pickDay(key);
@@ -793,6 +1059,12 @@ function tick() {
   if (today !== lastToday) {
     if (day === lastToday) pickDay(today);
     lastToday = today;
+  }
+  const todayInIndia = habitDay();
+  if (todayInIndia !== lastHabitDay) {
+    lastHabitDay = todayInIndia;
+    watchLinkedEntries();
+    render();
   }
   const display = document.querySelector('#timer-display');
   if (display) display.textContent = clock(elapsed(data.timer));

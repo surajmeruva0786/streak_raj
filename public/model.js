@@ -67,7 +67,7 @@ export function totals(entries) {
 }
 
 export function blank() {
-  return { entries: [], tasks: [], timer: null, goals: { ...targets }, demo: false };
+  return { entries: [], tasks: [], habits: [], habitChecks: [], timer: null, goals: { ...targets }, demo: false };
 }
 
 export function sample() {
@@ -102,7 +102,7 @@ export function loadLocal() {
     const previous = localStorage.getItem(storageKey);
     if (!previous) return sample();
     const saved = JSON.parse(previous);
-    return { ...saved, goals: normalizeGoals(saved.goals) };
+    return { ...blank(), ...saved, goals: normalizeGoals(saved.goals) };
   } catch {
     return blank();
   }
