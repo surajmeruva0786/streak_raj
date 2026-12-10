@@ -251,6 +251,9 @@ dialog form { padding: 17px 21px 20px; }
 .habit-stats dd { margin: 4px 0 0; font-weight: 750; color: var(--purple-deep); font-size: 24px; }
 .habit-current, .habit-month { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .habit-current { font-size: 13px; min-height: 36px; }
+.habit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.habit-actions .danger, .habit-layout .danger, .form-actions button[type="submit"].danger { color: #9a353b; }
+.form-actions button[type="submit"].danger { margin-right: 0; background: #fbecec; border-color: #e8b2b5; }
 .habit-done { display: inline-flex; gap: 4px; align-items: center; color: #22684f; font-size: 12px; font-weight: 650; white-space: nowrap; }
 .habit-milestone { background: #fbeedb; padding: 8px 10px; border-radius: 7px; display: flex; gap: 8px; align-items: center; }
 .habit-details > .habit-milestone { color: #834619; font-weight: 650; }

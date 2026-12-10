@@ -123,6 +123,9 @@ function watchEntries() {
 
 async function put(type, item) {
   if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
+  if (type === 'habitChecks' && !data.habits.some((habit) => habit.id === item.habitId && !habit.deleting)) {
+    throw new Error('This habit is being deleted or has already been removed.');
+  }
   if (remote) return remote.put(type, item);
   data[type] = [...data[type].filter((existing) => existing.id !== item.id), item];
   persist();
@@ -224,9 +227,9 @@ async function activateWorkspace() {
         render();
       }, showHabitSyncError)),
     ];
-    copyBrowserLogs(destination, workspace, ['habits', 'habitChecks']).catch((error) => {
-      if (remote === destination) showHabitSyncError(error);
-    });
+    copyBrowserLogs(destination, workspace, ['habits'])
+      .then(() => copyBrowserLogs(destination, workspace, ['habitChecks']))
+      .catch((error) => { if (remote === destination) showHabitSyncError(error); });
   } catch (error) {
     showSyncError(error);
   } finally {
@@ -245,7 +248,7 @@ function showHabitSyncError(error) {
 
 function watchLinkedEntries() {
   if (!remote) return;
-  const dates = data.habits.flatMap((habit) => habit.versions)
+  const dates = data.habits.filter((habit) => !habit.deleting).flatMap((habit) => habit.versions)
     .filter((version) => version.source !== 'manual').map((version) => version.from).sort();
   const today = habitDay();
   const first = dates[0];
@@ -430,12 +433,12 @@ function todayHabits() {
     return panel('Habits today', '<p class="empty">' + escape(habitSyncError || 'Loading habits…') + '</p>', link);
   }
   const { today, checks, activity } = habitContext();
-  const due = data.habits.filter((habit) => !habit.archivedOn)
+  const due = data.habits.filter((habit) => !habit.archivedOn && !habit.deleting)
     .map((habit) => ({ habit, state: habitState(habit, today, today, checks, activity) }))
     .filter(({ state }) => state.status !== 'off')
     .sort((a, b) => Number(a.state.status === 'done') - Number(b.state.status === 'done'));
   if (!due.length) {
-    const active = data.habits.some((habit) => !habit.archivedOn);
+    const active = data.habits.some((habit) => !habit.archivedOn && !habit.deleting);
     return panel('Habits today', '<p class="empty">' + (active ? 'No habits scheduled today.' : 'Create a habit to start a streak.') + '</p>',
       active ? link : action('New habit', 'habit:new', 'plus', 'button primary'));
   }
@@ -489,6 +492,7 @@ function habitsPage() {
   const context = habitContext();
   const { today, checks, activity } = context;
   const habit = habits.find((item) => item.id === selectedHabit) || habits[0];
+  const deleteButton = action(habit.deleting ? 'Finish deleting' : 'Delete habit', 'habit:delete:' + habit.id, null, 'button danger');
   const state = habitState(habit, today, today, checks, activity);
   const usesLinkedLogs = habit.versions.some((version) => version.source !== 'manual');
   const loading = linkedLoading && usesLinkedLogs;
@@ -499,12 +503,13 @@ function habitsPage() {
     ? '<p class="habit-milestone">' + icon('fire', 19) + ' ' + stats.current + ' scheduled days in a row!</p>' : '';
   return '<div class="detail-grid habit-layout">' + panel('Your habits', '<ul class="rows habit-rows">' + habits.map((item) => {
     const current = habitState(item, today, today, checks, activity);
-    const note = item.archivedOn ? 'Archived' : current.status === 'off' ? 'Off today' : habitProgress(current);
+    const note = item.deleting ? 'Deletion pending' : item.archivedOn ? 'Archived' : current.status === 'off' ? 'Off today' : habitProgress(current);
     return '<li><button type="button" class="row-title habit-picker" data-action="habit:view:' + item.id
       + '" aria-pressed="' + (item.id === habit.id) + '"><strong>' + escape(item.title)
       + '</strong><small>' + escape(note) + '</small></button></li>';
   }).join('') + '</ul>', create) + panel(escape(habit.title),
-    '<div class="habit-details"><p>' + sources[schedule.source] + ' · '
+    habit.deleting ? '<p class="empty">Finish deleting this habit and its check-ins.</p>' + deleteButton
+      : '<div class="habit-details"><p>' + sources[schedule.source] + ' · '
     + (schedule.days.length === 7 ? 'Daily' : schedule.days.map((day) => weekdays[day]).join(', '))
     + (pending ? ' · Changes start tomorrow' : '') + '</p>'
     + '<dl class="habit-stats">' + [['Current streak', stats.current], ['Best streak', stats.best], ['Completed days', stats.completed]]
@@ -512,8 +517,10 @@ function habitsPage() {
     + milestone + (habit.archivedOn ? '<p>Archived</p>' : state.status === 'off' ? '<p>Off today</p>'
       : '<div class="habit-current"><span>' + escape(habitProgress(state)) + '</span>' + habitToggle(habit, today, state) + '</div>')
     + habitCalendar(habit, context)
-    + (habit.archivedOn ? '' : action('Archive habit', 'habit:archive:' + habit.id, null, 'text-button')) + '</div>',
-    habit.archivedOn ? '' : action('Edit habit', 'habit:edit:' + habit.id, 'edit', 'text-button')) + '</div>';
+    + '<div class="habit-actions">'
+    + (habit.archivedOn ? '' : action('Archive habit', 'habit:archive:' + habit.id, null, 'text-button'))
+    + deleteButton + '</div></div>',
+    habit.archivedOn || habit.deleting ? '' : action('Edit habit', 'habit:edit:' + habit.id, 'edit', 'text-button')) + '</div>';
 }
 
 function todayPage(entries) {
@@ -598,14 +605,15 @@ function render() {
     + '</main></div>';
 }
 
-function openForm(title, body, save, { removeItem, startTask, submit = 'Save' } = {}) {
+function openForm(title, body, save, { removeItem, startTask, submit = 'Save', destructive = false } = {}) {
   const isOpen = editor.open;
   editor.innerHTML = '<form><div class="dialog-top"><h2>' + title + '</h2>'
     + iconButton('Close', 'close', 'close') + '</div><div class="form-fields">' + body
     + '</div><p class="form-feedback" role="alert"></p><div class="form-actions">'
     + (removeItem ? action('Delete', 'delete', null, 'button danger') : '')
     + (startTask ? action('Start study', 'task-study', 'play') : '')
-    + '<button class="button primary" type="submit">' + submit + '</button></div></form>';
+    + (destructive ? action('Cancel', 'close', null, 'button', 'autofocus') : '')
+    + '<button class="button ' + (destructive ? 'danger' : 'primary') + '" type="submit">' + submit + '</button></div></form>';
   formHandler = save;
   const form = editor.querySelector('form');
   if (removeItem) form.querySelector('[data-action="delete"]').onclick = () => {
@@ -807,7 +815,7 @@ function habitForm(habit) {
     const target = source === 'study' || source === 'water' ? Number(values.get(source + 'Goal')) : 1;
     if (!Number.isFinite(target) || target <= 0) throw new Error('Enter a target greater than zero.');
     const latest = habit && data.habits.find((item) => item.id === habit.id);
-    if (habit && (!latest || latest.archivedOn)) throw new Error('This habit was archived on another device.');
+    if (habit && (!latest || latest.archivedOn || latest.deleting)) throw new Error('This habit is no longer editable.');
     const next = updateHabit(latest, latest?.id || uid(), getText(values, 'title'), { days, source, target }, habitDay());
     await put('habits', next);
     selectedHabit = next.id;
@@ -827,7 +835,7 @@ function habitForm(habit) {
 }
 
 async function toggleHabitCheck(habit, onDay) {
-  if (!habit || habitSyncError || habitsWaiting()) return;
+  if (!habit || habit.deleting || habitSyncError || habitsWaiting()) return;
   const { today, checks, activity } = habitContext();
   const state = habitState(habit, onDay, today, checks, activity);
   if (state.source !== 'manual' || onDay > today || state.status === 'off') return;
@@ -847,9 +855,37 @@ async function toggleHabitCheck(habit, onDay) {
 }
 
 async function archiveHabit(habit) {
-  if (!habit || habit.archivedOn) return;
+  if (!habit || habit.archivedOn || habit.deleting) return;
   await put('habits', { ...habit, archivedOn: habitDay() });
-  notify('Habit archived', () => put('habits', habit));
+  notify('Habit archived', () => {
+    if (data.habits.some((item) => item.id === habit.id && !item.deleting)) return put('habits', habit);
+  });
+}
+
+function confirmHabitDeletion(habit) {
+  if (!habit) return;
+  openForm('Delete habit?', '<p>This permanently removes <strong>' + escape(habit.title)
+    + '</strong> and its streak history. Your study, water, and workout logs stay in your activity history.</p>', async () => {
+    if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
+    if (remote) {
+      try {
+        await remote.deleteHabit(habit.id);
+      } catch (error) {
+        if (error.code === 'permission-denied') throw new Error('Publish the latest Firestore rules before deleting habits.');
+        throw error;
+      }
+    } else {
+      data.habits = data.habits.filter((item) => item.id !== habit.id);
+      data.habitChecks = data.habitChecks.filter((check) => check.habitId !== habit.id);
+      persist();
+    }
+    if (selectedHabit === habit.id) {
+      selectedHabit = undefined;
+      selectedMonth = undefined;
+      render();
+    }
+    notify('Habit deleted');
+  }, { submit: 'Delete habit', destructive: true });
 }
 
 async function submitForm(save) {
@@ -975,6 +1011,7 @@ root.addEventListener('click', (event) => {
     const habit = data.habits.find((item) => item.id === detail);
     if (key === 'new' || key === 'edit') return habitForm(habit);
     if (key === 'archive') return safe(() => archiveHabit(habit));
+    if (key === 'delete') return confirmHabitDeletion(habit);
     if (key === 'view') {
       selectedHabit = detail;
       selectedMonth = undefined;

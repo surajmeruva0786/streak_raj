@@ -41,15 +41,46 @@ export async function connect(config) {
         },
         put: (type, item) => firestore.setDoc(ref(type, item.id), item),
         remove: (type, id) => firestore.deleteDoc(ref(type, id)),
+        async deleteHabit(id) {
+          const habit = ref('habits', id);
+          const exists = await firestore.runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(habit);
+            if (!snapshot.exists()) return false;
+            if (!snapshot.data().deleting) {
+              transaction.set(ref('habitDeletions', id), { id });
+              transaction.update(habit, { deleting: true });
+            }
+            return true;
+          });
+          if (!exists) return;
+
+          // Each check-in delete can use one rules lookup for the browser's approval.
+          const checks = firestore.query(collection('habitChecks'),
+            firestore.where('habitId', '==', id), firestore.limit(20));
+          while (true) {
+            const snapshot = await firestore.getDocsFromServer(checks);
+            if (snapshot.empty) break;
+            const batch = firestore.writeBatch(db);
+            for (const check of snapshot.docs) batch.delete(check.ref);
+            await batch.commit();
+          }
+          await firestore.runTransaction(db, async (transaction) => {
+            if ((await transaction.get(habit)).exists()) transaction.delete(habit);
+          });
+        },
         goals: (value) => firestore.setDoc(ref('settings', 'goals'), { value }),
         async copyMissing(logs) {
-          for (let start = 0; start < logs.length; start += 50) {
-            const batch = logs.slice(start, start + 50);
+          const type = logs[0]?.type;
+          const batchSize = type === 'habits' || type === 'habitChecks' ? 10 : 50;
+          for (let start = 0; start < logs.length; start += batchSize) {
+            const batch = logs.slice(start, start + batchSize);
             await firestore.runTransaction(db, async (transaction) => {
               const documents = batch.map(({ type, item }) => ref(type, item.id));
               const existing = await Promise.all(documents.map((document) => transaction.get(document)));
+              const deleted = type === 'habits' || type === 'habitChecks' ? await Promise.all(batch.map(({ item }) =>
+                transaction.get(ref('habitDeletions', type === 'habits' ? item.id : item.habitId)))) : [];
               existing.forEach((snapshot, index) => {
-                if (!snapshot.exists()) transaction.set(documents[index], batch[index].item);
+                if (!snapshot.exists() && !deleted[index]?.exists()) transaction.set(documents[index], batch[index].item);
               });
             });
           }
