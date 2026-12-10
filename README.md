@@ -4,16 +4,23 @@ A desktop-first personal dashboard for study, training, nutrition, and tasks. Th
 
 ## Vercel
 
-Import this repository into Vercel at the repository root. The checked-in configuration serves `public/` with no dependency installation or build command. The website opens with labeled sample data. **Start fresh** removes the sample rows while keeping entries you logged.
+Import this repository into Vercel at the repository root. The checked-in build command copies `public/` into `dist/` and generates the browser's Firebase configuration from Vercel environment variables. The build requires no package installation. If every Firebase variable is absent, the site still works in browser-only mode with labeled sample data. **Start fresh** removes the sample rows while keeping entries you logged.
 
 ## Firebase Spark
 
 1. Create a Spark project and a Firestore database in production mode. Enable Google sign-in in Authentication.
-2. Register a Firebase web app and paste its **public web config** into `public/config.js`. Add your Vercel hostname under Authentication → Settings → Authorized domains.
-3. Deploy to Vercel and sign in once. Copy your user UID from Firebase Authentication → Users. Replace `REPLACE_WITH_YOUR_FIREBASE_UID` in `firestore.rules` and publish the rules. You can deploy rules with `firebase deploy --only firestore:rules --project YOUR_PROJECT_ID` or paste them into the Firestore rules editor.
+2. Register a Firebase web app. In Vercel, open **Settings → Environment Variables** and add the four values below to **Production**. Select **Preview** too if you want Firebase in preview deployments. In Firebase, add each Vercel hostname you sign in from under **Authentication → Settings → Authorized domains**.
+3. Deploy or redeploy on Vercel so the build picks up the environment variables. Sign in once and copy your user UID from **Firebase Authentication → Users**. In the Firebase Firestore rules editor, paste the contents of `firestore.rules`, replace `REPLACE_WITH_YOUR_FIREBASE_UID` with your UID there, and publish. If you deploy rules with the Firebase CLI, make the same substitution in the rules file before deploying.
 4. Open **Settings → Sign in with Google** on each device. Signed-in data is stored in Firestore. Existing browser-local entries stay in the browser and can be exported from Settings.
 
-The public web app config can go in client code. Keep service-account keys and Groq API keys out of the repository and browser.
+| Vercel variable | Field in Firebase web app config |
+| --- | --- |
+| `FIREBASE_API_KEY` | `apiKey` |
+| `FIREBASE_AUTH_DOMAIN` | `authDomain` |
+| `FIREBASE_PROJECT_ID` | `projectId` |
+| `FIREBASE_APP_ID` | `appId` |
+
+Use the values from **Firebase Project settings → Your apps → SDK setup and configuration**. These four Firebase web values are public and will be visible in the browser. Firestore rules enforce data access. Store private server keys separately from the web configuration.
 
 ## First release
 
