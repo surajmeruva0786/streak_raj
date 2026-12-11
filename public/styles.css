@@ -290,30 +290,63 @@ button.habit-day:hover { border-color: var(--purple); }
 
 #app.profile-home {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
-  padding: 24px;
+  padding: clamp(16px, 5vw, 48px);
+  min-height: 100vh;
   min-height: 100dvh;
-  background: radial-gradient(ellipse at 50% 10%, #e9e2fd, transparent 66%), #f7f5fc;
+  background: radial-gradient(ellipse at 50% 34%, #eae3fa, transparent 68%), #f8f6fc;
 }
-.profile-chooser { max-width: 100%; padding: 32px 0; text-align: center; }
+.profile-chooser {
+  width: min(100%, 490px);
+  margin: 0;
+  padding: 20px 0;
+  text-align: center;
+}
 .profile-chooser-brand {
-  display: inline-flex; align-items: center; gap: 10px; font-weight: 800;
-  color: #352955; font-size: 23px; letter-spacing: -.04em;
+  display: inline-flex; align-items: center; gap: 9px; font-weight: 780;
+  color: #352955; font-size: 22px; letter-spacing: -.055em;
 }
-.profile-chooser h1 { margin: 26px 0 30px; }
-.profile-choices { display: flex; justify-content: center; gap: clamp(12px, 4vw, 32px); }
+.profile-chooser h1 {
+  margin: 25px 0 clamp(24px, 5vw, 34px);
+  font-size: clamp(30px, 7vw, 54px);
+  line-height: 1.06;
+  letter-spacing: -.06em;
+}
+.profile-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 3vw, 20px);
+}
 .profile-choice {
-  display: grid; justify-items: center; gap: 13px; min-width: 0;
-  padding: 12px; border-radius: 16px; color: #29223d; font-size: 15px;
+  display: grid; gap: 10px; min-width: 0; padding: clamp(8px, 2vw, 12px);
+  border: 1px solid #e5dff0; border-radius: 19px; background: #fff;
+  box-shadow: 0 5px 18px #3120550d; color: #29223d;
 }
-.profile-choice:hover, .profile-choice:focus-visible { background: #fff; color: #342363; text-decoration: none; }
 .profile-picture {
-  width: clamp(76px, 16vw, 120px); aspect-ratio: 1;
-  display: grid; place-items: center; border-radius: 24%;
-  color: #fff; font: 600 clamp(42px, 8vw, 68px)/1 Georgia, serif;
+  display: grid; place-items: center; aspect-ratio: 1.42;
+  border-radius: 12px; color: #fff;
 }
-.profile-picture.violet { background: linear-gradient(145deg, #8861d2, #513698); }
-.profile-picture.teal { background: linear-gradient(145deg, #398c8b, #20585f); }
+.profile-picture > span {
+  display: grid; place-items: center; width: clamp(46px, 13vw, 72px); aspect-ratio: 1;
+  border: 1px solid #ffffff57; border-radius: 50%; background: #ffffff1a;
+  font: 500 clamp(24px, 6vw, 38px)/1 Georgia, serif;
+}
+.profile-picture.violet { background: linear-gradient(140deg, #8862cf, #51338e); }
+.profile-picture.teal { background: linear-gradient(140deg, #367f80, #20575e); }
+.profile-choice-label {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 5px; padding: 0 3px 2px 5px; font-size: clamp(13px, 3vw, 16px);
+}
+.profile-choice-arrow {
+  display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 50%; background: #f1ebfa; color: #634aa2;
+}
+.profile-choice:focus-visible { border-color: #a38acb; }
+@media (hover: hover) {
+  .profile-choice:hover { border-color: #aa95cc; box-shadow: 0 8px 22px #31205524; }
+  .profile-choice:hover .profile-choice-arrow { background: #e8ddf7; color: #4d32a1; }
+}
 .avatar.teal { background: #d6efed; color: #20585f; }
 .switch-profile { gap: 7px; white-space: nowrap; text-decoration: none; }
 .switch-profile .avatar { width: 21px; height: 21px; font-size: 12px; }

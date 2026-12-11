@@ -1,6 +1,6 @@
 export const profiles = {
-  raj: { id: 'raj', name: 'RAJ', initial: 'R', color: 'violet' },
-  raji: { id: 'raji', name: 'RAJI', initial: 'R', color: 'teal' },
+  raj: { id: 'raj', name: 'RAJ', initial: 'R', monogram: 'R', color: 'violet' },
+  raji: { id: 'raji', name: 'RAJI', initial: 'R', monogram: 'RI', color: 'teal' },
 };
 
 export function selectedProfile(search) {
