@@ -287,3 +287,37 @@ button.habit-day:hover { border-color: var(--purple); }
   .sidebar nav { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .sidebar nav .nav-item { padding-inline: 0; }
 }
+
+#app.profile-home {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  min-height: 100dvh;
+  background: radial-gradient(ellipse at 50% 10%, #e9e2fd, transparent 66%), #f7f5fc;
+}
+.profile-chooser { max-width: 100%; padding: 32px 0; text-align: center; }
+.profile-chooser-brand {
+  display: inline-flex; align-items: center; gap: 10px; font-weight: 800;
+  color: #352955; font-size: 23px; letter-spacing: -.04em;
+}
+.profile-chooser h1 { margin: 26px 0 30px; }
+.profile-choices { display: flex; justify-content: center; gap: clamp(12px, 4vw, 32px); }
+.profile-choice {
+  display: grid; justify-items: center; gap: 13px; min-width: 0;
+  padding: 12px; border-radius: 16px; color: #29223d; font-size: 15px;
+}
+.profile-choice:hover, .profile-choice:focus-visible { background: #fff; color: #342363; text-decoration: none; }
+.profile-picture {
+  width: clamp(76px, 16vw, 120px); aspect-ratio: 1;
+  display: grid; place-items: center; border-radius: 24%;
+  color: #fff; font: 600 clamp(42px, 8vw, 68px)/1 Georgia, serif;
+}
+.profile-picture.violet { background: linear-gradient(145deg, #8861d2, #513698); }
+.profile-picture.teal { background: linear-gradient(145deg, #398c8b, #20585f); }
+.avatar.teal { background: #d6efed; color: #20585f; }
+.switch-profile { gap: 7px; white-space: nowrap; text-decoration: none; }
+.switch-profile .avatar { width: 21px; height: 21px; font-size: 12px; }
+@media (max-width: 500px) {
+  .switch-profile .avatar { display: none; }
+  .quick-add span { display: none; }
+}

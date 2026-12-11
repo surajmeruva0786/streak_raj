@@ -5,38 +5,18 @@ service cloud.firestore {
       return request.auth != null
         && get(/databases/$(database)/documents/syncDevices/$(request.auth.uid)).data.workspace == workspace;
     }
-    match /syncDevices/{deviceId} {
-      allow get: if request.auth != null && request.auth.uid == deviceId;
+
+    function recordPath(workspace, profile, collection, id) {
+      return profile == 'raji'
+        ? /databases/$(database)/documents/users/$(workspace)/profiles/raji/$(collection)/$(id)
+        : /databases/$(database)/documents/users/$(workspace)/$(collection)/$(id);
     }
-    match /users/{workspace}/entries/{id} {
-      allow read, delete: if canSync(workspace);
-      allow create, update: if canSync(workspace)
-        && request.resource.data.id == id
-        && request.resource.data.at is number
-        && request.resource.data.kind in ['study', 'training', 'food'];
+
+    function canRead(collection, id) {
+      return collection in ['entries', 'tasks', 'habits', 'habitChecks']
+        || (collection == 'settings' && id in ['timer', 'goals']);
     }
-    match /users/{workspace}/tasks/{id} {
-      allow read, delete: if canSync(workspace);
-      allow create, update: if canSync(workspace) && request.resource.data.id == id;
-    }
-    match /users/{workspace}/settings/{id} {
-      allow read, write: if canSync(workspace) && id in ['timer', 'goals'];
-    }
-    match /users/{workspace}/habits/{id} {
-      allow read: if canSync(workspace);
-      allow create: if canSync(workspace)
-        && !exists(/databases/$(database)/documents/users/$(workspace)/habitDeletions/$(id))
-        && validHabit(id)
-        && request.resource.data.get('deleting', false) == false;
-      allow update: if canSync(workspace)
-        && resource.data.get('deleting', false) == false
-        && validHabit(id)
-        && (request.resource.data.get('deleting', false) == false
-          || (request.resource.data.deleting == true
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting'])
-            && existsAfter(/databases/$(database)/documents/users/$(workspace)/habitDeletions/$(id))));
-      allow delete: if canSync(workspace) && resource.data.get('deleting', false) == true;
-    }
+
     function validHabit(id) {
       return request.resource.data.id == id
         && request.resource.data.title is string
@@ -45,23 +25,64 @@ service cloud.firestore {
         && request.resource.data.versions is list
         && request.resource.data.versions.size() > 0;
     }
-    match /users/{workspace}/habitDeletions/{id} {
-      allow get: if canSync(workspace);
-      allow create: if canSync(workspace)
-        && request.resource.data.keys().hasOnly(['id'])
-        && request.resource.data.id == id
-        && getAfter(/databases/$(database)/documents/users/$(workspace)/habits/$(id)).data.deleting == true;
+
+    function validRecord(workspace, profile, collection, id) {
+      let incoming = request.resource.data;
+      return (collection == 'settings' && id in ['timer', 'goals'])
+        || (collection == 'tasks' && incoming.id == id)
+        || (collection == 'entries' && incoming.id == id && incoming.at is number
+          && incoming.kind in ['study', 'training', 'food'])
+        || (collection == 'habitChecks' && incoming.keys().hasOnly(['id', 'habitId', 'day'])
+          && incoming.id == id
+          && incoming.habitId is string && incoming.habitId.matches('[^/]+')
+          && incoming.day is string && incoming.day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && id == incoming.habitId + '_' + incoming.day
+          && get(recordPath(workspace, profile, 'habits', incoming.habitId)).data.get('deleting', false) == false);
     }
-    match /users/{workspace}/habitChecks/{id} {
-      allow read, delete: if canSync(workspace);
-      allow create, update: if canSync(workspace)
-        && request.resource.data.keys().hasOnly(['id', 'habitId', 'day'])
-        && request.resource.data.id == id
-        && request.resource.data.habitId is string
-        && request.resource.data.day is string
-        && request.resource.data.day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-        && id == request.resource.data.habitId + '_' + request.resource.data.day
-        && get(/databases/$(database)/documents/users/$(workspace)/habits/$(request.resource.data.habitId)).data.get('deleting', false) == false;
+
+    function canCreate(workspace, profile, collection, id) {
+      return validRecord(workspace, profile, collection, id)
+        || (collection == 'habits' && validHabit(id)
+          && request.resource.data.get('deleting', false) == false
+          && !exists(recordPath(workspace, profile, 'habitDeletions', id)))
+        || (collection == 'habitDeletions' && request.resource.data.keys().hasOnly(['id'])
+          && request.resource.data.id == id
+          && getAfter(recordPath(workspace, profile, 'habits', id)).data.deleting == true);
+    }
+
+    function canUpdate(workspace, profile, collection, id) {
+      return validRecord(workspace, profile, collection, id)
+        || (collection == 'habits' && resource.data.get('deleting', false) == false && validHabit(id)
+          && (request.resource.data.get('deleting', false) == false
+            || (request.resource.data.deleting == true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting'])
+              && existsAfter(recordPath(workspace, profile, 'habitDeletions', id)))));
+    }
+
+    function canDelete(collection, id) {
+      return collection in ['entries', 'tasks', 'habitChecks']
+        || (collection == 'settings' && id in ['timer', 'goals'])
+        || (collection == 'habits' && resource.data.get('deleting', false) == true);
+    }
+
+    match /syncDevices/{deviceId} {
+      allow get: if request.auth != null && request.auth.uid == deviceId;
+    }
+
+    match /users/{workspace}/{collection}/{id} {
+      allow get: if canSync(workspace) && (canRead(collection, id) || collection == 'habitDeletions');
+      allow list: if canSync(workspace) && canRead(collection, id);
+      allow create: if canSync(workspace) && canCreate(workspace, 'raj', collection, id);
+      allow update: if canSync(workspace) && canUpdate(workspace, 'raj', collection, id);
+      allow delete: if canSync(workspace) && canDelete(collection, id);
+    }
+
+    match /users/{workspace}/profiles/raji/{collection}/{id} {
+      allow get: if canSync(workspace) && (canRead(collection, id) || collection == 'habitDeletions');
+      allow list: if canSync(workspace) && canRead(collection, id);
+      allow create: if canSync(workspace) && canCreate(workspace, 'raji', collection, id);
+      allow update: if canSync(workspace) && canUpdate(workspace, 'raji', collection, id);
+      allow delete: if canSync(workspace) && canDelete(collection, id);
     }
   }
 }

@@ -1,5 +1,7 @@
 export const targets = { minutes: 240, calories: 1800, protein: 70, water: 4 };
-export const storageKey = 'streak.dashboard.v1';
+export function profileStorageKey(profileId) {
+  return profileId === 'raji' ? 'streak.dashboard.v1.raji' : 'streak.dashboard.v1';
+}
 export const quickSets = {
   push: { title: 'Push-ups', reps: 10 },
   squat: { title: 'Squats', reps: 10 },
@@ -97,10 +99,10 @@ export function sample() {
   };
 }
 
-export function loadLocal() {
+export function loadLocal(profileId) {
   try {
-    const previous = localStorage.getItem(storageKey);
-    if (!previous) return sample();
+    const previous = localStorage.getItem(profileStorageKey(profileId));
+    if (!previous) return profileId === 'raji' ? blank() : sample();
     const saved = JSON.parse(previous);
     return { ...blank(), ...saved, goals: normalizeGoals(saved.goals) };
   } catch {

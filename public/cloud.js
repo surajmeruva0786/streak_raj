@@ -1,3 +1,5 @@
+import { profileCollections } from './profiles.js';
+
 const sdk = 'https://www.gstatic.com/firebasejs/13.4.0/';
 
 export async function connect(config) {
@@ -22,9 +24,10 @@ export async function connect(config) {
       return firestore.onSnapshot(firestore.doc(db, 'syncDevices', uid), { includeMetadataChanges: true },
         (snapshot) => callback(snapshot.data()?.workspace, snapshot.metadata), onError);
     },
-    forWorkspace(workspace, onError) {
-      const ref = (type, id) => firestore.doc(db, 'users', workspace, type, id);
-      const collection = (type) => firestore.collection(db, 'users', workspace, type);
+    forWorkspace(workspace, profileId, onError) {
+      const root = profileCollections(workspace, profileId);
+      const ref = (type, id) => firestore.doc(db, ...root, type, id);
+      const collection = (type) => firestore.collection(db, ...root, type);
       const watch = (type, callback, onWatchError = onError) => firestore.onSnapshot(collection(type),
         (snapshot) => callback(snapshot.docs.map((doc) => doc.data())), onWatchError);
 
