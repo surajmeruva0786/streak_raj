@@ -20,6 +20,10 @@ export async function connect(config) {
       const user = session.currentUser ?? (await auth.signInAnonymously(session)).user;
       return user.uid;
     },
+    async reconnect() {
+      await firestore.disableNetwork(db);
+      await firestore.enableNetwork(db);
+    },
     watchApproval(uid, callback, onError) {
       return firestore.onSnapshot(firestore.doc(db, 'syncDevices', uid), { includeMetadataChanges: true },
         (snapshot) => callback(snapshot.data()?.workspace, snapshot.metadata), onError);

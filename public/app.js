@@ -26,6 +26,8 @@ let cloud;
 let approvedWorkspace;
 let activeWorkspace;
 let stopApproval;
+let approvalTimeout;
+let approvalStatus = '';
 let remote;
 let syncError = '';
 let syncStatus = firebaseConfig ? 'Connecting to Firestore' : 'Browser storage';
@@ -108,6 +110,7 @@ function showSyncError(error) {
   } else {
     syncError = error.message || 'Firebase could not connect.';
   }
+  if (!remote) syncStatus = 'Could not connect to Firestore';
   render();
 }
 
@@ -168,22 +171,38 @@ function stopWorkspace() {
   activeWorkspace = undefined;
 }
 
-async function startSync() {
+async function startSync(reconnect = false) {
   if (connecting || activating) return;
+  clearTimeout(approvalTimeout);
   stopApproval?.();
   stopWorkspace();
   approvedWorkspace = undefined;
+  approvalStatus = '';
   connecting = true;
   syncError = '';
   syncStatus = 'Connecting to Firestore';
   render();
   try {
-    cloud ??= await connect(firebaseConfig);
+    if (!cloud) cloud = await connect(firebaseConfig);
+    else if (reconnect) await cloud.reconnect();
     deviceId = await cloud.browserId();
+    approvalStatus = 'checking';
+    syncStatus = 'Checking browser approval';
+    approvalTimeout = setTimeout(() => {
+      if (approvalStatus !== 'checking') return;
+      syncStatus = 'Firestore has not confirmed this browser';
+      syncError = 'The server has not responded. Retry sync to restart the connection.';
+      render();
+    }, 10000);
+    render();
     stopApproval = cloud.watchApproval(deviceId, (workspace, metadata) => {
-      if (!workspace && metadata.fromCache) return;
+      const valid = typeof workspace === 'string' && workspace.trim() && !workspace.includes('/');
+      if (!valid && metadata.fromCache) return;
+      clearTimeout(approvalTimeout);
+      if (approvalStatus === 'checking') syncError = '';
       if (activeWorkspace !== workspace) stopWorkspace();
-      approvedWorkspace = typeof workspace === 'string' && workspace && !workspace.includes('/') ? workspace : undefined;
+      approvedWorkspace = valid ? workspace : undefined;
+      approvalStatus = valid ? 'approved' : 'missing';
       if (!approvedWorkspace) {
         syncError = '';
         syncStatus = 'Waiting for browser approval';
@@ -191,7 +210,11 @@ async function startSync() {
         return;
       }
       safe(activateWorkspace);
-    }, showSyncError);
+    }, (error) => {
+      clearTimeout(approvalTimeout);
+      approvalStatus = 'failed';
+      showSyncError(error);
+    });
   } catch (error) {
     showSyncError(error);
   } finally {
@@ -581,9 +604,10 @@ function breakdown(items, format) {
 }
 
 function settingsPage() {
-  const approval = deviceId && !approvedWorkspace
-    ? '<p>Add a Firestore document at <code>syncDevices/' + escape(deviceId)
-      + '</code> with a string field <code>workspace</code>. Use the same value on every browser.</p>' : '';
+  const approval = deviceId && approvalStatus === 'missing'
+    ? '<p>Check <code>syncDevices/' + escape(deviceId)
+      + '</code> in Firestore. Its <code>workspace</code> field must be a string with the same value as your other approved browsers.</p>'
+    : approvedWorkspace ? '<p>Workspace <code>' + escape(approvedWorkspace) + '</code></p>' : '';
   return '<div class="settings-grid">' + panel('Daily goals', '<p>Study ' + duration(data.goals.minutes) + ' · ' + number(data.goals.calories) + ' kcal · '
     + number(data.goals.protein) + ' g protein · ' + litres(data.goals.water) + ' L water</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
     + panel('Sync', '<p>' + syncStatus + '</p>'
@@ -591,6 +615,7 @@ function settingsPage() {
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
       + '<div class="settings-actions">'
       + (firebaseConfig && (!remote || syncError) ? action('Retry sync', 'cloud:retry', null) : '')
+      + (deviceId && !approvedWorkspace ? action('Copy browser ID', 'cloud:copy-id', null) : '')
       + action('Export JSON', 'export', 'download') + (data.demo ? action('Start fresh', 'fresh', null) : '') + '</div>')
     + panel('Reminders', '<p>Task alerts run while this website is open. System notifications depend on browser permission.</p>'
       + action('Enable notifications', 'notifications', 'bell')) + '</div>';
@@ -1074,7 +1099,11 @@ root.addEventListener('click', (event) => {
   if (type === 'goals') goalForm();
   if (type === 'export') safe(exportData);
   if (type === 'notifications') safe(requestNotifications);
-  if (type === 'cloud' && key === 'retry') safe(startSync);
+  if (type === 'cloud' && key === 'retry') safe(() => startSync(true));
+  if (type === 'cloud' && key === 'copy-id' && deviceId) safe(async () => {
+    await navigator.clipboard.writeText(deviceId);
+    notify('Browser ID copied');
+  });
   if (type === 'fresh') {
     const previous = data;
     data = { ...data, demo: false, entries: data.entries.filter((entry) => !entry.id.startsWith('demo-')),
@@ -1130,6 +1159,6 @@ setInterval(showDueReminders, 10000);
 if (firebaseConfig) {
   safe(startSync);
   window.addEventListener('online', () => {
-    if (!remote && syncError) safe(startSync);
+    if (!remote && (syncError || approvalStatus === 'checking')) safe(() => startSync(true));
   });
 }
