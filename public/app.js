@@ -1,9 +1,9 @@
 import { icon } from './icons.js';
 import { firebaseConfig } from './config.js';
 import { connect } from './cloud.js';
-import { blank, loadLocal, profileStorageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
+import { blank, loadSharedLocal, profileStorageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
 import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays } from './habits.js';
-import { selectedProfile } from './profiles.js';
+import { profiles, selectedProfile } from './profiles.js';
 
 const root = document.querySelector('#app');
 const editor = document.querySelector('#editor');
@@ -16,9 +16,9 @@ const foods = {
   'Protein oats · 100 g': [350, 26],
   'Plant protein shake · 1 serving': [140, 26],
 };
-const profile = selectedProfile(location.search);
-const storageKey = profileStorageKey(profile.id);
-let data = loadLocal(profile.id);
+let profile = selectedProfile(location.search);
+const storageKey = profileStorageKey('raj');
+let data = loadSharedLocal();
 let page = 'today';
 let day = dateKey();
 let deviceId;
@@ -214,7 +214,7 @@ function stopWorkspace() {
   loadedHabitCollections.clear();
   habitSyncError = '';
   importError = '';
-  if (remote) data = loadLocal(profile.id);
+  if (remote) data = loadSharedLocal();
   remote = undefined;
   activeWorkspace = undefined;
 }
@@ -269,17 +269,12 @@ async function startSync(reconnect = false) {
 async function activateWorkspace() {
   const workspace = approvedWorkspace;
   if (!workspace || activeWorkspace === workspace || activating) return;
-  if (data.timer) {
-    syncStatus = 'Finish your current study session to start syncing';
-    render();
-    return;
-  }
   activating = true;
   syncError = '';
   syncStatus = 'Preparing Firestore sync';
   render();
   try {
-    const destination = cloud.forWorkspace(workspace, profile.id, showSyncError);
+    const destination = cloud.forWorkspace(workspace, showSyncError);
     remote = destination;
     activeWorkspace = workspace;
     data = blank();
@@ -310,17 +305,23 @@ async function importLocalChanges() {
   const workspace = activeWorkspace;
   importInProgress = true;
   try {
+    let legacyError;
+    try { await destination.mergeLegacyRaji(); }
+    catch (error) { legacyError = error; }
     for (const types of [['entries', 'tasks'], ['habits'], ['habitChecks']]) {
       if (remote !== destination) return;
       await copyBrowserLogs(destination, workspace, types);
     }
+    const localTimer = loadSharedLocal().timer;
+    if (remote === destination && localTimer) await destination.copyLocalTimer(localTimer);
+    if (legacyError) throw legacyError;
     if (remote === destination) {
       importedWorkspace = destination;
       importError = '';
     }
   } catch (error) {
     if (remote === destination) {
-      importError = 'Some logs saved only in this browser are still waiting to upload. Your shared data remains available.';
+      importError = 'Some older logs have not been added to the shared workspace yet. New changes still sync.';
       if (['unavailable', 'deadline-exceeded', 'aborted'].includes(error.code)) {
         setTimeout(() => {
           if (remote === destination) safe(importLocalChanges);
@@ -395,9 +396,9 @@ function toolbar() {
     + iconButton('Previous day', 'date:prev', 'left') + action(today ? 'Today' : shortDate(dayDate(day)), 'date:today', 'calendar', 'date-current', 'title="Jump to today"')
     + iconButton('Next day', 'date:next', 'right') + '</div>')
     + action('Quick add', 'add', 'plus', 'button primary quick-add', 'aria-label="Quick add"')
-    + '<a class="button switch-profile" href="./" title="Switch profile" aria-label="Switch profile, currently '
+    + '<button type="button" class="button switch-profile" data-action="profile:switch" title="Switch profile" aria-label="Switch profile, currently '
     + profile.name + '"><span class="avatar ' + profile.color + '" aria-hidden="true">' + profile.initial + '</span>'
-    + profile.name + icon('switchProfile', 15) + '</a></div></header>';
+    + profile.name + icon('switchProfile', 15) + '</button></div></header>';
 }
 
 function focusCard() {
@@ -1025,7 +1026,30 @@ function go(destination) {
   render();
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
-window.addEventListener('popstate', () => go(location.hash.slice(1)));
+window.addEventListener('popstate', () => {
+  profile = selectedProfile(location.search) ?? profile;
+  document.title = 'StreakRaj · ' + profile.name;
+  go(location.hash.slice(1));
+});
+
+function chooseProfile() {
+  openForm('Switch profile', '<p class="empty">RAJ and RAJI use the same shared data.</p><div class="quick-menu">'
+    + Object.values(profiles).map(({ id, name }) => action(name, 'choose-profile:' + id, 'switchProfile',
+      'button' + (id === profile.id ? ' primary' : ''))).join('') + '</div>', null);
+  editor.querySelector('.form-actions').hidden = true;
+  editor.querySelector('.quick-menu').onclick = (event) => {
+    const id = event.target.closest('[data-action]')?.dataset.action.split(':')[1];
+    if (!Object.hasOwn(profiles, id)) return;
+    profile = profiles[id];
+    const url = new URL(location.href);
+    url.searchParams.set('profile', id);
+    history.replaceState(null, '', url);
+    document.title = 'StreakRaj · ' + profile.name;
+    editor.close();
+    render();
+    root.querySelector('.switch-profile')?.focus();
+  };
+}
 
 function pickDay(next) {
   if (day === next) return;
@@ -1042,14 +1066,14 @@ async function exportData() {
   const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = 'streakraj-' + profile.id + '-' + dateKey() + '.json';
+  anchor.download = 'streakraj-' + dateKey() + '.json';
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function copyBrowserLogs(destination, workspace, types) {
-  const local = loadLocal(profile.id);
-  const marker = 'streak.copied.' + firebaseConfig.projectId + '.' + workspace + (profile.id === 'raji' ? '.raji' : '');
+  const local = loadSharedLocal();
+  const marker = 'streak.copied.' + firebaseConfig.projectId + '.' + workspace;
   let copied = new Set();
   try { copied = new Set(JSON.parse(localStorage.getItem(marker) || '[]')); }
   catch { /* The import also checks existing Firestore documents. */ }
@@ -1076,6 +1100,9 @@ const notified = new Set();
 const notificationWorker = 'serviceWorker' in navigator
   ? navigator.serviceWorker.register('./reminders.js').catch(() => null)
   : Promise.resolve(null);
+navigator.serviceWorker?.addEventListener('message', (event) => {
+  if (event.data === 'open-shared-tasks') go('tasks');
+});
 
 async function showSystemReminder(title, tag) {
   const worker = await notificationWorker;
@@ -1094,7 +1121,7 @@ function showDueReminders() {
   const due = data.tasks.filter((task) => !task.done && task.remind
     && task.remind <= now && now - task.remind <= 600000);
   for (const task of due) {
-    const key = 'streak.reminded.' + (profile.id === 'raji' ? 'raji.' : '') + task.id + '.' + task.remind;
+    const key = 'streak.reminded.' + task.id + '.' + task.remind;
     if (notified.has(key)) continue;
     notified.add(key);
     try {
@@ -1112,6 +1139,7 @@ root.addEventListener('click', (event) => {
   const command = event.target.closest('[data-action]')?.dataset.action;
   if (!command) return;
   const [type, key, detail] = command.split(':');
+  if (type === 'profile' && key === 'switch') return chooseProfile();
   if (type === 'habit') {
     const habit = data.habits.find((item) => item.id === detail);
     if (key === 'new' || key === 'edit') return habitForm(habit);
@@ -1217,7 +1245,7 @@ function tick() {
 }
 
 window.addEventListener('storage', (event) => {
-  if (!remote && event.key === storageKey) { data = loadLocal(profile.id); render(); }
+  if (!remote && event.key === storageKey) { data = loadSharedLocal(); render(); }
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { tick(); showDueReminders(); }

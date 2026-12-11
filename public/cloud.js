@@ -1,5 +1,3 @@
-import { profileCollections } from './profiles.js';
-
 const sdk = 'https://www.gstatic.com/firebasejs/13.4.0/';
 
 export async function connect(config) {
@@ -33,14 +31,15 @@ export async function connect(config) {
       return firestore.onSnapshot(firestore.doc(db, 'syncDevices', uid), { includeMetadataChanges: true },
         (snapshot) => callback(snapshot.data()?.workspace, snapshot.metadata), onError);
     },
-    forWorkspace(workspace, profileId, onError) {
-      const root = profileCollections(workspace, profileId);
+    forWorkspace(workspace, onError) {
+      const root = ['users', workspace];
       const ref = (type, id) => firestore.doc(db, ...root, type, id);
       const collection = (type) => firestore.collection(db, ...root, type);
+      const goals = ref('settings', 'goals');
       const watch = (type, callback, onWatchError = onError) => firestore.onSnapshot(collection(type),
         (snapshot) => callback(snapshot.docs.map((doc) => doc.data())), onWatchError);
 
-      return {
+      const client = {
         watch,
         watchEntries(start, end, callback, onWatchError = onError) {
           const query = firestore.query(collection('entries'),
@@ -80,22 +79,62 @@ export async function connect(config) {
             if ((await transaction.get(habit)).exists()) transaction.delete(habit);
           });
         },
-        goals: (value) => firestore.setDoc(ref('settings', 'goals'), { value }),
-        async copyMissing(logs) {
+        goals: (value) => firestore.setDoc(goals, { value }, { merge: true }),
+        async copyLocalTimer(value) {
+          const timer = ref('settings', 'timer');
+          await firestore.runTransaction(db, async (transaction) => {
+            if (!(await transaction.get(timer)).exists()) transaction.set(timer, { value });
+          });
+        },
+        async copyMissing(logs, legacyMerge = false) {
           const type = logs[0]?.type;
           const batchSize = type === 'habits' || type === 'habitChecks' ? 10 : 20;
           for (let start = 0; start < logs.length; start += batchSize) {
             const batch = logs.slice(start, start + batchSize);
             await firestore.runTransaction(db, async (transaction) => {
+              if (legacyMerge && (await transaction.get(goals)).data()?.rajiMerged) return;
               const documents = batch.map(({ type, item }) => ref(type, item.id));
               const existing = await Promise.all(documents.map((document) => transaction.get(document)));
               const deleted = type === 'habits' || type === 'habitChecks' ? await Promise.all(batch.map(({ item }) =>
                 transaction.get(ref('habitDeletions', type === 'habits' ? item.id : item.habitId)))) : [];
+              const parents = type === 'habitChecks' ? await Promise.all(batch.map(({ item }) =>
+                transaction.get(ref('habits', item.habitId)))) : [];
               existing.forEach((snapshot, index) => {
-                if (!snapshot.exists() && !deleted[index]?.exists()) transaction.set(documents[index], batch[index].item);
+                const { item } = batch[index];
+                if (snapshot.exists() || deleted[index]?.exists()) return;
+                if (type === 'habits' && item.deleting) return;
+                if (type === 'habitChecks' && (!parents[index].exists() || parents[index].data().deleting)) return;
+                transaction.set(documents[index], item);
               });
             });
           }
+        },
+        async mergeLegacyRaji() {
+          const previous = await firestore.getDocFromServer(goals);
+          if (previous.data()?.rajiMerged) return;
+          const legacy = [...root, 'profiles', 'raji'];
+          const types = ['entries', 'tasks', 'habits', 'habitChecks'];
+          const [sources, oldGoals, oldTimer] = await Promise.all([
+            Promise.all(types.map((type) => firestore.getDocsFromServer(firestore.collection(db, ...legacy, type)))),
+            firestore.getDocFromServer(firestore.doc(db, ...legacy, 'settings', 'goals')),
+            firestore.getDocFromServer(firestore.doc(db, ...legacy, 'settings', 'timer')),
+          ]);
+          for (const [index, type] of types.entries()) {
+            const logs = sources[index].docs.map((snapshot) => ({ type, item: snapshot.data() }));
+            await client.copyMissing(logs, true);
+          }
+          await firestore.runTransaction(db, async (transaction) => {
+            const sharedGoals = (await transaction.get(goals)).data();
+            if (sharedGoals?.rajiMerged) return;
+            const timer = ref('settings', 'timer');
+            const sharedTimer = await transaction.get(timer);
+            const oldTimerValue = oldTimer.data()?.value;
+            const oldGoalsValue = oldGoals.data()?.value;
+            const merged = { rajiMerged: true };
+            if (sharedGoals?.value === undefined && oldGoalsValue) merged.value = oldGoalsValue;
+            if (!sharedTimer.exists() && oldTimerValue) transaction.set(timer, { value: oldTimerValue });
+            transaction.set(goals, merged, { merge: true });
+          });
         },
         timer(operation) {
           return firestore.runTransaction(db, async (transaction) => {
@@ -117,6 +156,7 @@ export async function connect(config) {
             [type, snapshots[index]?.docs.map((doc) => doc.data()) ?? []]));
         },
       };
+      return client;
     },
   };
 }

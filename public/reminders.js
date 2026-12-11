@@ -12,11 +12,11 @@ self.addEventListener('notificationclick', (event) => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const existing = windows.find((client) => {
       const url = new URL(client.url);
-      return url.origin === home.origin && url.pathname === home.pathname && url.searchParams.get('profile') === profile;
+      return url.origin === home.origin && url.pathname === home.pathname && ['raj', 'raji'].includes(url.searchParams.get('profile'));
     });
     if (existing) {
-      await existing.navigate(home.href);
       await existing.focus();
+      existing.postMessage('open-shared-tasks');
     } else {
       await self.clients.openWindow(home.href);
     }

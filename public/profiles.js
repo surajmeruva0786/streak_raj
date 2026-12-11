@@ -7,8 +7,3 @@ export function selectedProfile(search) {
   const id = new URLSearchParams(search).get('profile');
   return Object.hasOwn(profiles, id) ? profiles[id] : undefined;
 }
-
-export function profileCollections(workspace, profileId) {
-  const workspacePath = ['users', workspace];
-  return profileId === 'raji' ? [...workspacePath, 'profiles', 'raji'] : workspacePath;
-}

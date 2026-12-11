@@ -109,3 +109,24 @@ export function loadLocal(profileId) {
     return blank();
   }
 }
+
+export function loadSharedLocal() {
+  const raj = loadLocal('raj');
+  if (raj.rajiLogsMerged) return raj;
+  try {
+    const sharedKey = profileStorageKey('raj');
+    if (!localStorage.getItem(profileStorageKey('raji'))) return raj;
+    const raji = loadLocal('raji');
+    const shared = { ...raj, rajiLogsMerged: true, timer: raj.timer ?? raji.timer };
+    if (!localStorage.getItem(sharedKey)) shared.goals = raji.goals;
+    for (const type of ['entries', 'tasks', 'habits', 'habitChecks']) {
+      const existing = new Set(raj[type].map(({ id }) => id));
+      shared[type] = [...raj[type], ...raji[type].filter(({ id }) => !existing.has(id))];
+    }
+    try { localStorage.setItem(sharedKey, JSON.stringify(shared)); }
+    catch { /* Keep the combined data available even if storage is unavailable. */ }
+    return shared;
+  } catch {
+    return raj;
+  }
+}

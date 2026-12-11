@@ -4,9 +4,9 @@ A desktop-first personal dashboard for study, training, nutrition, water intake,
 
 ## Vercel
 
-Import this repository into Vercel at the repository root. The checked-in build command copies `public/` into `dist/` and generates the browser's Firebase configuration from Vercel environment variables. The build requires no package installation. If every Firebase variable is absent, the site works in browser-only mode. On a fresh browser, RAJ can start with labeled sample data and RAJI starts empty. **Start fresh** removes the sample rows while keeping entries you logged.
+Import this repository into Vercel at the repository root. The checked-in build command copies `public/` into `dist/` and generates the browser's Firebase configuration from Vercel environment variables. The build requires no package installation. If every Firebase variable is absent, the site works in browser-only mode. **Start fresh** removes sample rows while keeping entries you logged.
 
-The home URL opens the **RAJ / RAJI** profile chooser. Click the profile name in the dashboard header to switch. RAJ keeps the original browser storage and Firestore records. RAJI has separate browser storage and Firestore records, including a separate study timer. Publish the latest Firestore rules before deploying the two-profile version. Both profiles use the same Vercel variables and workspace approvals. Any approved browser can open either profile.
+The home URL opens the **RAJ / RAJI** chooser. Click the displayed name in the dashboard header to switch without reconnecting. Both choices use the same browser storage and approved Firestore workspace, with one shared set of logs, habits, tasks, goals, and study timer. The first connection combines older RAJI records with the original workspace using their existing IDs. The original workspace's settings take priority if both have saved settings. The app keeps the former RAJI cloud records as a backup.
 
 ## Firebase Spark
 
