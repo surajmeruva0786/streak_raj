@@ -10,8 +10,13 @@ export async function connect(config) {
   ]);
   const instance = app.initializeApp(config);
   const session = auth.getAuth(instance);
+  const agent = globalThis.navigator?.userAgent ?? '';
+  const useLongPolling = /AppleWebKit/.test(agent) && /Safari/.test(agent)
+    && !/Chrome|Chromium|Edg|OPR|Android/.test(agent);
   const db = firestore.initializeFirestore(instance, {
     localCache: firestore.persistentLocalCache({ tabManager: firestore.persistentMultipleTabManager() }),
+    // Safari can leave a buffered Firestore stream open without delivering snapshots.
+    ...(useLongPolling ? { experimentalForceLongPolling: true } : {}),
   });
   return {
     async browserId() {
@@ -78,7 +83,7 @@ export async function connect(config) {
         goals: (value) => firestore.setDoc(ref('settings', 'goals'), { value }),
         async copyMissing(logs) {
           const type = logs[0]?.type;
-          const batchSize = type === 'habits' || type === 'habitChecks' ? 10 : 50;
+          const batchSize = type === 'habits' || type === 'habitChecks' ? 10 : 20;
           for (let start = 0; start < logs.length; start += batchSize) {
             const batch = logs.slice(start, start + batchSize);
             await firestore.runTransaction(db, async (transaction) => {

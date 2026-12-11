@@ -26,8 +26,13 @@ let cloud;
 let approvedWorkspace;
 let activeWorkspace;
 let stopApproval;
-let approvalTimeout;
 let approvalStatus = '';
+let retryTimer;
+let retryDelay = 10000;
+let restartingNetwork = false;
+let importInProgress = false;
+let importError = '';
+let importedWorkspace;
 let remote;
 let syncError = '';
 let syncStatus = firebaseConfig ? 'Connecting to Firestore' : 'Browser storage';
@@ -111,7 +116,44 @@ function showSyncError(error) {
     syncError = error.message || 'Firebase could not connect.';
   }
   if (!remote) syncStatus = 'Could not connect to Firestore';
+  if (['unavailable', 'deadline-exceeded', 'auth/network-request-failed'].includes(code)) scheduleReconnect();
   render();
+}
+
+function resetReconnect() {
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+  retryDelay = 10000;
+}
+
+function scheduleReconnect() {
+  if (retryTimer !== undefined || globalThis.navigator?.onLine === false) return;
+  retryTimer = setTimeout(async () => {
+    retryTimer = undefined;
+    if (globalThis.navigator?.onLine === false) return;
+    retryDelay = Math.min(retryDelay * 2, 60000);
+    syncStatus = 'Reconnecting to Firestore';
+    render();
+    await retrySync();
+    if (approvalStatus === 'checking' || syncStatus === 'Reconnecting to Firestore'
+        || syncStatus === 'Waiting for Firestore') scheduleReconnect();
+  }, retryDelay);
+}
+
+async function retrySync() {
+  if (restartingNetwork || connecting || activating) return;
+  if (!remote || syncError) {
+    await startSync(true);
+    return;
+  }
+  restartingNetwork = true;
+  try {
+    await cloud.reconnect();
+  } catch (error) {
+    showSyncError(error);
+  } finally {
+    restartingNetwork = false;
+  }
 }
 
 function watchEntries() {
@@ -123,6 +165,11 @@ function watchEntries() {
     syncStatus = metadata.hasPendingWrites ? 'Changes waiting to sync'
       : metadata.fromCache ? 'Waiting for Firestore' : 'Firestore connected';
     data.entries = entries;
+    if (metadata.fromCache) scheduleReconnect();
+    else {
+      resetReconnect();
+      safe(importLocalChanges);
+    }
     render();
   });
 }
@@ -166,6 +213,7 @@ function stopWorkspace() {
   linkedEntries = [];
   loadedHabitCollections.clear();
   habitSyncError = '';
+  importError = '';
   if (remote) data = loadLocal(profile.id);
   remote = undefined;
   activeWorkspace = undefined;
@@ -173,7 +221,8 @@ function stopWorkspace() {
 
 async function startSync(reconnect = false) {
   if (connecting || activating) return;
-  clearTimeout(approvalTimeout);
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
   stopApproval?.();
   stopWorkspace();
   approvedWorkspace = undefined;
@@ -188,17 +237,12 @@ async function startSync(reconnect = false) {
     deviceId = await cloud.browserId();
     approvalStatus = 'checking';
     syncStatus = 'Checking browser approval';
-    approvalTimeout = setTimeout(() => {
-      if (approvalStatus !== 'checking') return;
-      syncStatus = 'Firestore has not confirmed this browser';
-      syncError = 'The server has not responded. Retry sync to restart the connection.';
-      render();
-    }, 10000);
+    scheduleReconnect();
     render();
     stopApproval = cloud.watchApproval(deviceId, (workspace, metadata) => {
       const valid = typeof workspace === 'string' && workspace.trim() && !workspace.includes('/');
       if (!valid && metadata.fromCache) return;
-      clearTimeout(approvalTimeout);
+      if (!metadata.fromCache) resetReconnect();
       if (approvalStatus === 'checking') syncError = '';
       if (activeWorkspace !== workspace) stopWorkspace();
       approvedWorkspace = valid ? workspace : undefined;
@@ -211,7 +255,7 @@ async function startSync(reconnect = false) {
       }
       safe(activateWorkspace);
     }, (error) => {
-      clearTimeout(approvalTimeout);
+      resetReconnect();
       approvalStatus = 'failed';
       showSyncError(error);
     });
@@ -236,8 +280,6 @@ async function activateWorkspace() {
   render();
   try {
     const destination = cloud.forWorkspace(workspace, profile.id, showSyncError);
-    await copyBrowserLogs(destination, workspace, ['entries', 'tasks']);
-    if (approvedWorkspace !== workspace) return;
     remote = destination;
     activeWorkspace = workspace;
     data = blank();
@@ -253,15 +295,42 @@ async function activateWorkspace() {
         render();
       }, showHabitSyncError)),
     ];
-    copyBrowserLogs(destination, workspace, ['habits'])
-      .then(() => copyBrowserLogs(destination, workspace, ['habitChecks']))
-      .catch((error) => { if (remote === destination) showHabitSyncError(error); });
   } catch (error) {
     showSyncError(error);
   } finally {
     activating = false;
     render();
     if (approvedWorkspace && approvedWorkspace !== workspace) safe(activateWorkspace);
+  }
+}
+
+async function importLocalChanges() {
+  if (!remote || importInProgress || importedWorkspace === remote) return;
+  const destination = remote;
+  const workspace = activeWorkspace;
+  importInProgress = true;
+  try {
+    for (const types of [['entries', 'tasks'], ['habits'], ['habitChecks']]) {
+      if (remote !== destination) return;
+      await copyBrowserLogs(destination, workspace, types);
+    }
+    if (remote === destination) {
+      importedWorkspace = destination;
+      importError = '';
+    }
+  } catch (error) {
+    if (remote === destination) {
+      importError = 'Some logs saved only in this browser are still waiting to upload. Your shared data remains available.';
+      if (['unavailable', 'deadline-exceeded', 'aborted'].includes(error.code)) {
+        setTimeout(() => {
+          if (remote === destination) safe(importLocalChanges);
+        }, 15000);
+      }
+    }
+  } finally {
+    importInProgress = false;
+    render();
+    if (remote && remote !== destination && syncStatus === 'Firestore connected') safe(importLocalChanges);
   }
 }
 
@@ -613,6 +682,7 @@ function settingsPage() {
     + panel('Sync', '<p>' + syncStatus + '</p>'
       + (deviceId ? '<p>Browser ID <code>' + escape(deviceId) + '</code></p>' : '') + approval
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
+      + (importError ? '<p role="status">' + escape(importError) + '</p>' : '')
       + '<div class="settings-actions">'
       + (firebaseConfig && (!remote || syncError) ? action('Retry sync', 'cloud:retry', null) : '')
       + (deviceId && !approvedWorkspace ? action('Copy browser ID', 'cloud:copy-id', null) : '')
@@ -1099,7 +1169,7 @@ root.addEventListener('click', (event) => {
   if (type === 'goals') goalForm();
   if (type === 'export') safe(exportData);
   if (type === 'notifications') safe(requestNotifications);
-  if (type === 'cloud' && key === 'retry') safe(() => startSync(true));
+  if (type === 'cloud' && key === 'retry') safe(retrySync);
   if (type === 'cloud' && key === 'copy-id' && deviceId) safe(async () => {
     await navigator.clipboard.writeText(deviceId);
     notify('Browser ID copied');
@@ -1159,6 +1229,8 @@ setInterval(showDueReminders, 10000);
 if (firebaseConfig) {
   safe(startSync);
   window.addEventListener('online', () => {
-    if (!remote && (syncError || approvalStatus === 'checking')) safe(() => startSync(true));
+    if (approvalStatus === 'checking' || syncError || syncStatus === 'Waiting for Firestore'
+        || syncStatus === 'Changes waiting to sync') safe(retrySync);
+    else if (remote && importError) safe(importLocalChanges);
   });
 }
