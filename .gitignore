@@ -3,3 +3,6 @@
 firebase-debug*.log
 .DS_Store
 /dist/
+/node_modules/
+/.env*
+/streakraj-legacy-*.json

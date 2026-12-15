@@ -1,22 +1,103 @@
+import { verifiedGoogleEmail } from './accounts.js';
+import { connect } from './cloud.js';
+import { firebaseConfig } from './config.js';
 import { icon } from './icons.js';
-import { profiles, selectedProfile } from './profiles.js';
+import { clearSession, session, setSession } from './session.js';
 
-const profile = selectedProfile(location.search);
-if (profile) {
-  document.title = 'StreakRaj · ' + profile.name;
-  import('./app.js');
-} else {
-  const requestedPage = /^#[a-z]+$/.test(location.hash) ? location.hash : '';
-  const root = document.querySelector('#app');
+const root = document.querySelector('#app');
+const theme = document.querySelector('meta[name="theme-color"]');
+const brand = '<div class="profile-chooser-brand"><span class="brand-mark">' + icon('logo', 16)
+  + '</span><span>streakraj<span class="brand-period">.</span></span></div>';
+const signInErrors = {
+  'auth/popup-blocked': 'Allow pop-ups for this site and try again.',
+  'auth/popup-closed-by-user': 'The Google sign-in window was closed. Try again to continue.',
+  'auth/network-request-failed': 'Could not reach Firebase. Check your connection and try again.',
+  'auth/operation-not-allowed': 'Enable Google sign-in in Firebase Authentication and try again.',
+  'auth/unauthorized-domain': 'Add this site’s domain to Firebase Authentication’s authorized domains.',
+  'auth/account-exists-with-different-credential': 'This email uses a different sign-in method in Firebase. Ask the admin for help.',
+};
+let dashboardUid;
+let sessionVersion = 0;
+let notice = '';
+
+function showLogin(status, connection) {
   root.classList.add('profile-home');
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#151123');
-  root.innerHTML = '<main class="profile-chooser">'
-    + '<div class="profile-chooser-brand"><span class="brand-mark">' + icon('logo', 16) + '</span><span>streakraj<span class="brand-period">.</span></span></div>'
-    + '<h1>Choose your profile</h1><nav class="profile-choices" aria-label="Profiles">'
-    + Object.values(profiles).map(({ id, name, monogram, color }) =>
-      '<a class="profile-choice ' + color + '" href="?profile=' + id + requestedPage + '">'
-      + '<span class="profile-picture" aria-hidden="true"><span>' + monogram + '</span></span>'
-      + '<span class="profile-choice-label"><strong>' + name + '</strong>'
-      + '<span class="profile-choice-arrow">' + icon('arrow', 16) + '</span></span></a>').join('')
-    + '</nav></main>';
+  theme?.setAttribute('content', '#151123');
+  root.innerHTML = '<main class="profile-chooser login-screen">' + brand + '<h1>Sign in</h1>'
+    + (connection ? '<div class="login-form"><button type="button" class="button primary">Continue with Google</button>'
+      + '<p role="alert"></p></div>' : '<p role="status"></p>')
+    + '</main>';
+  const feedback = root.querySelector('[role]');
+  feedback.textContent = status;
+  const button = root.querySelector('button');
+  button?.addEventListener('click', async () => {
+    button.disabled = true;
+    feedback.textContent = '';
+    notice = '';
+    try {
+      await connection.signIn();
+    } catch (error) {
+      feedback.textContent = signInErrors[error.code] || 'Google sign-in failed. Try again.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+function clearDashboard() {
+  clearSession();
+  root.replaceChildren();
+  document.querySelector('#editor')?.close();
+  document.querySelector('#editor')?.replaceChildren();
+  document.querySelector('#toast')?.replaceChildren();
+  location.reload();
+}
+
+if (!firebaseConfig) showLogin('Firebase is not configured for this deployment.');
+else {
+  showLogin('Checking your session…');
+  try {
+    const connection = await connect(firebaseConfig);
+    connection.watchSession(async (user) => {
+      const version = ++sessionVersion;
+      if (dashboardUid && dashboardUid !== user?.uid) return clearDashboard();
+      if (!user) return showLogin(notice, connection);
+      if (!dashboardUid) showLogin('Checking account access…');
+      try {
+        const { signInProvider, claims } = await user.getIdTokenResult();
+        if (version !== sessionVersion) return;
+        const email = verifiedGoogleEmail(signInProvider, claims);
+        const grant = email && await connection.getAccess(email);
+        if (version !== sessionVersion) return;
+        if (!grant) {
+          notice = email ? 'Ask RAJ to approve this Google email, then try again.' : 'Sign in with an approved Google account.';
+          await connection.signOut();
+          return;
+        }
+        if (dashboardUid) {
+          if (session.accountId !== grant.accountId || session.email !== email
+              || session.displayName !== grant.displayName || session.admin !== (grant.admin === true)) clearDashboard();
+          return;
+        }
+        dashboardUid = user.uid;
+        setSession(connection, email, grant);
+        document.title = 'StreakRaj · ' + grant.displayName;
+        root.replaceChildren();
+        root.classList.remove('profile-home');
+        theme?.setAttribute('content', '#f7f6fa');
+        const url = new URL(location.href);
+        if (url.searchParams.has('profile')) {
+          url.searchParams.delete('profile');
+          history.replaceState(null, '', url);
+        }
+        await import('./app.js');
+      } catch {
+        if (version === sessionVersion && !dashboardUid) {
+          showLogin('Could not check your account access. Refresh and try again.', connection);
+        }
+      }
+    }, () => { if (dashboardUid) clearDashboard(); else showLogin('Could not restore your session.', connection); });
+  } catch {
+    showLogin('Could not connect to Firebase. Refresh and try again.');
+  }
 }

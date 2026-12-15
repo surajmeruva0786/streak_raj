@@ -1,36 +1,62 @@
 # StreakRaj
 
-A desktop-first personal dashboard for study, training, nutrition, water intake, and tasks. The same interface adapts to a phone.
+StreakRaj tracks study sessions, workouts, nutrition, water, tasks, and habits. Use **Continue with Google** on any device. Each approved Google account syncs its own records.
 
-## Vercel
+## Set up Google sign-in
 
-Import this repository into Vercel at the repository root. The checked-in build command copies `public/` into `dist/` and generates the browser's Firebase configuration from Vercel environment variables. The build requires no package installation. If every Firebase variable is absent, the site works in browser-only mode. **Start fresh** removes sample rows while keeping entries you logged.
+1. In **Firebase → Authentication → Sign-in method**, enable **Google** and select the project's support email. Under **Authentication → Settings → Authorized domains**, add `streakraj.vercel.app` and any exact preview or custom domain you will use.
+2. In Vercel, keep the Firebase web config variables and set **`FIREBASE_ADMIN_CREDENTIALS`** as a sensitive server environment variable. Use service-account JSON for the same Firebase project with permission to verify Firebase Authentication users and read and write Firestore. In your local checkout, install dependencies with Node.js 22 and `npm install`. Use a private service-account JSON file with Firestore read and write access for local setup and migration.
 
-The home URL opens the **RAJ / RAJI** chooser. Click the displayed name in the dashboard header to switch without reconnecting. Both choices use the same browser storage and approved Firestore workspace, with one shared set of logs, habits, tasks, goals, and study timer. The first connection combines older RAJI records with the original workspace using their existing IDs. The original workspace's settings take priority if both have saved settings. The app keeps the former RAJI cloud records as a backup.
+   ```zsh
+   export FIREBASE_PROJECT_ID="your-firebase-project-id"
+   export GOOGLE_APPLICATION_CREDENTIALS="/absolute/path/to/your-service-account.json"
+   ```
 
-## Firebase Spark
+3. Approve the exact Google email each person will choose at sign-in. Supply two different addresses. The setup script can be rerun with the same emails and refuses to replace an existing binding.
 
-1. Create a Spark project and a Firestore database in production mode. In **Authentication → Sign-in method**, enable **Anonymous**. StreakRaj creates a browser identity in the background.
-2. Register a Firebase web app. In Vercel, open **Settings → Environment Variables** and add the four values below to **Production**. Select **Preview** too if you want Firebase in preview deployments. Redeploy after changing the variables.
-3. In the Firestore **Rules** tab, publish the contents of `firestore.rules`.
-4. Open **Settings → Sync** in each browser and copy its **Browser ID**. In Firestore's **Data** tab, create a document in the `syncDevices` collection with that Browser ID as its document ID. Add a string field named `workspace` with value `streak`. Approve each browser with the same workspace value. If you already have Firestore logs under `users/<old UID>`, use that old UID as the workspace value to keep those logs.
+   ```zsh
+   read 'STREAKRAJ_RAJ_EMAIL?Google email for RAJ: '
+   read 'STREAKRAJ_RAJI_EMAIL?Google email for RAJI: '
+   export STREAKRAJ_RAJ_EMAIL STREAKRAJ_RAJI_EMAIL
+   npm run accounts:setup
+   unset STREAKRAJ_RAJ_EMAIL STREAKRAJ_RAJI_EMAIL
+   ```
 
-Approved browsers sync automatically whenever the site is open and connected. The app copies earlier browser-only entries and tasks on first connection, skipping sample data and existing document IDs. Clearing browser data or moving to a new browser profile requires a new approval. To revoke access from a browser, delete its document from `syncDevices` in the Firebase console.
+RAJ can approve another Google email via **Admin → Create user**. The new user chooses that Google account and starts with an empty dashboard. For existing extra accounts created by the old username version, an operator must match each Google email to its existing Firestore account ID before granting it access.
 
-| Vercel variable | Field in Firebase web app config |
+## Move the old data
+
+If records are already under `accounts/streakraj-initial-raj` and `accounts/streakraj-initial-raji`, the Google sign-in setup grants access to those same paths. If your records still use the old browser-ID workspace, run the migration before switching the live app. Use the workspace value from the old app's **Settings → Sync**. If the old app had data saved only in a browser, export it first and pass the file as `--raj-json` or `--raji-json` to both commands below. For a raw backup from the old site, the browser's Local Storage values are `streak.dashboard.v1` for RAJ and `streak.dashboard.v1.raji` for RAJI.
+
+1. Generate a dry-run report. This reads the source data without writing to Firebase.
+
+   ```sh
+   npm run --silent accounts:migrate -- --workspace streak > streakraj-legacy-review.json
+   ```
+
+2. If `unresolved` is above zero, edit the `owner` values under `review`. Choose `"raj"`, `"raji"`, or `"keep-in-legacy"` for each record. The report includes the record title or identifier and any available time. If you suspect mixing despite a missing merge marker, add `--review-raj` to both commands. The script leaves identifiable duplicated RAJI records and records without a matching habit in legacy storage.
+3. When no one is editing the old app, apply the reviewed plan. The command saves a private JSON backup before writing, never overwrites destination documents, and keeps the old Firestore data for recovery. If an interrupted run needs retrying, keep the same review and source data and use a new backup filename.
+
+   ```sh
+   npm run accounts:migrate -- --workspace streak --review streakraj-legacy-review.json \
+     --backup streakraj-legacy-backup.json --apply
+   ```
+
+## Deploy and verify
+
+1. Deploy the updated site to a Vercel Preview. The included build command copies the app to `dist/` and includes the server endpoint under `/api/create-user`.
+2. Publish the new `firestore.rules` for the intended project. This retires browser-ID access to the old workspace and allows only provisioned users to read and write under their own account ID. The old live app stops syncing at this point, so do this as part of the deployment cutover.
+3. Sign in to the preview as RAJ and RAJI separately. Check existing records and goals. On two browsers, sign in to the same account, add an entry, and confirm it syncs. Then sign in as the other account and confirm the entry is absent. Confirm that only RAJ can create a user and that an unapproved Google email cannot open a dashboard.
+4. Promote the deployment after verification. The old data stays in Firestore and is available to the project owner for backup or review.
+
+### Vercel variables
+
+| Variable | Value |
 | --- | --- |
-| `FIREBASE_API_KEY` | `apiKey` |
-| `FIREBASE_AUTH_DOMAIN` | `authDomain` |
-| `FIREBASE_PROJECT_ID` | `projectId` |
-| `FIREBASE_APP_ID` | `appId` |
+| `FIREBASE_API_KEY` | Firebase web config `apiKey` |
+| `FIREBASE_AUTH_DOMAIN` | Firebase web config `authDomain` |
+| `FIREBASE_PROJECT_ID` | Firebase web config `projectId` |
+| `FIREBASE_APP_ID` | Firebase web config `appId` |
+| `FIREBASE_ADMIN_CREDENTIALS` | Server-only service-account JSON for the same Firebase project |
 
-Use the values from **Firebase Project settings → Your apps → SDK setup and configuration**. These four Firebase web values are public and will be visible in the browser. Firestore rules enforce data access. Store private server keys separately from the web configuration.
-
-## First release
-
-- Timestamp-based study timer with start, pause, resume, and finish. It survives reloads and uses a Firestore transaction for cross-device timer changes after Firebase is configured.
-- One-tap push-ups and squats, manual gym and calisthenics sets, manual runs, daily totals, and editable entries.
-- Tasks with deadlines and separate reminder times. This release checks reminders while the website is open. Background push delivery and Groq meal drafting are pending.
-- Editable food and water logs, daily goals for calories, protein, and water, a seven-day study view, and JSON export.
-- Habits with scheduled weekdays, manual check-ins or automatic completion from study, water, and gym logs, current and best streaks, and editable monthly history. Habit days reset at midnight in India. Publish the updated `firestore.rules` for habit sync, then reload the app. Existing approved browsers use the same workspace.
-- **Habits → Delete habit** removes a habit and its check-ins after confirmation. Linked study, water, and workout entries stay in the activity history. Publish the latest Firestore rules to enable deletion on synced devices.
+The build only publishes the four web config fields. The Admin credential stays out of the browser and repository. The two setup emails are needed only when running the local setup command. An open dashboard keeps an in-memory Firestore cache. Wait for pending changes to sync before closing the page.

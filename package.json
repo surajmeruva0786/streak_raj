@@ -1,0 +1,15 @@
+{
+  "name": "streakraj",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "accounts:setup": "node scripts/setup-accounts.mjs",
+    "accounts:migrate": "node scripts/migrate-accounts.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.6.0"
+  }
+}

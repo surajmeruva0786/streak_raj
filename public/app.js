@@ -1,9 +1,11 @@
 import { icon } from './icons.js';
-import { firebaseConfig } from './config.js';
-import { connect } from './cloud.js';
-import { blank, loadSharedLocal, profileStorageKey, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
+import { normalizeGoogleEmail, validateDisplayName } from './accounts.js';
+import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
 import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays } from './habits.js';
-import { profiles, selectedProfile } from './profiles.js';
+import { session } from './session.js';
+
+const account = session;
+const cloud = account.connection;
 
 const root = document.querySelector('#app');
 const editor = document.querySelector('#editor');
@@ -12,32 +14,22 @@ const pages = [
   ['today', 'Today'], ['habits', 'Habits'], ['study', 'Study'], ['training', 'Training'],
   ['food', 'Nutrition'], ['tasks', 'Tasks'], ['history', 'History'],
 ];
+if (account.admin) pages.push(['admin', 'Admin']);
 const foods = {
   'Protein oats · 100 g': [350, 26],
   'Plant protein shake · 1 serving': [140, 26],
 };
-let profile = selectedProfile(location.search);
-const storageKey = profileStorageKey('raj');
-let data = loadSharedLocal();
+const profileName = account.displayName;
+let data = blank();
 let page = 'today';
 let day = dateKey();
-let deviceId;
-let cloud;
-let approvedWorkspace;
-let activeWorkspace;
-let stopApproval;
-let approvalStatus = '';
 let retryTimer;
 let retryDelay = 10000;
 let restartingNetwork = false;
-let importInProgress = false;
-let importError = '';
-let importedWorkspace;
 let remote;
 let syncError = '';
-let syncStatus = firebaseConfig ? 'Connecting to Firestore' : 'Browser storage';
-let connecting = false;
-let activating = false;
+let syncStatus = 'Connecting to Firestore';
+let workspaceVersion = 0;
 let subscriptions = [];
 let entrySubscription;
 let toastTimer;
@@ -73,16 +65,6 @@ const iconButton = (label, name, glyph) =>
   '<button type="button" class="icon-button" data-action="' + name + '" aria-label="' + label + '" title="' + label + '">'
   + icon(glyph, 17) + '</button>';
 
-function persist() {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(data));
-    render();
-  } catch {
-    render();
-    notify('Browser storage is unavailable. Changes will last until this tab closes.');
-  }
-}
-
 function notify(message, callback, label = 'Undo') {
   clearTimeout(toastTimer);
   toastAction = callback;
@@ -111,12 +93,13 @@ function showSyncError(error) {
   } else if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
     syncError = 'Enable the Anonymous provider in Firebase Authentication, then retry.';
   } else if (code === 'permission-denied') {
-    syncError = 'Firestore denied access. Publish the sync rules and check this browser’s approval.';
+    syncError = 'Firestore denied access. Check that the account rules are published and sign in again.';
   } else {
     syncError = error.message || 'Firebase could not connect.';
   }
-  if (!remote) syncStatus = 'Could not connect to Firestore';
+  syncStatus = 'Could not connect to Firestore';
   if (['unavailable', 'deadline-exceeded', 'auth/network-request-failed'].includes(code)) scheduleReconnect();
+  else resetReconnect();
   render();
 }
 
@@ -135,20 +118,16 @@ function scheduleReconnect() {
     syncStatus = 'Reconnecting to Firestore';
     render();
     await retrySync();
-    if (approvalStatus === 'checking' || syncStatus === 'Reconnecting to Firestore'
-        || syncStatus === 'Waiting for Firestore') scheduleReconnect();
+    if (syncStatus === 'Reconnecting to Firestore' || syncStatus === 'Waiting for Firestore') scheduleReconnect();
   }, retryDelay);
 }
 
 async function retrySync() {
-  if (restartingNetwork || connecting || activating) return;
-  if (!remote || syncError) {
-    await startSync(true);
-    return;
-  }
+  if (restartingNetwork || session !== account) return;
   restartingNetwork = true;
   try {
     await cloud.reconnect();
+    if (!remote || syncError) startSync();
   } catch (error) {
     showSyncError(error);
   } finally {
@@ -159,53 +138,44 @@ async function retrySync() {
 function watchEntries() {
   entrySubscription?.();
   if (!remote) return;
+  const destination = remote;
   const start = new Date(shiftDay(day, -6) + 'T00:00:00').getTime();
   const end = new Date(shiftDay(day, 1) + 'T00:00:00').getTime();
   entrySubscription = remote.watchEntries(start, end, (entries, metadata) => {
+    if (remote !== destination) return;
     syncStatus = metadata.hasPendingWrites ? 'Changes waiting to sync'
       : metadata.fromCache ? 'Waiting for Firestore' : 'Firestore connected';
     data.entries = entries;
     if (metadata.fromCache) scheduleReconnect();
-    else {
-      resetReconnect();
-      safe(importLocalChanges);
-    }
+    else resetReconnect();
     render();
   });
 }
 
+function activeAccount() {
+  if (!remote || session !== account) throw new Error('Wait for your account to connect.');
+  return remote;
+}
+
 async function put(type, item) {
-  if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
   if (type === 'habitChecks' && !data.habits.some((habit) => habit.id === item.habitId && !habit.deleting)) {
     throw new Error('This habit is being deleted or has already been removed.');
   }
-  if (remote) return remote.put(type, item);
-  data[type] = [...data[type].filter((existing) => existing.id !== item.id), item];
-  persist();
+  return activeAccount().put(type, item);
 }
 
-async function remove(type, id) {
-  if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
-  if (remote) return remote.remove(type, id);
-  data[type] = data[type].filter((item) => item.id !== id);
-  persist();
+function remove(type, id) {
+  return activeAccount().remove(type, id);
 }
 
-async function changeTimer(operation) {
-  if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
-  if (remote) return remote.timer(operation);
-  const next = operation(data.timer);
-  data.timer = next.timer;
-  if (next.entry) data.entries.push(next.entry);
-  persist();
-  if (!data.timer && approvedWorkspace) safe(activateWorkspace);
+function changeTimer(operation) {
+  return activeAccount().timer(operation);
 }
 
-function stopWorkspace() {
+function startSync() {
+  if (session !== account) return;
   subscriptions.forEach((unsubscribe) => unsubscribe());
-  subscriptions = [];
   entrySubscription?.();
-  entrySubscription = undefined;
   linkedSubscription?.();
   linkedSubscription = undefined;
   linkedRange = undefined;
@@ -213,126 +183,30 @@ function stopWorkspace() {
   linkedEntries = [];
   loadedHabitCollections.clear();
   habitSyncError = '';
-  importError = '';
-  if (remote) data = loadSharedLocal();
-  remote = undefined;
-  activeWorkspace = undefined;
-}
-
-async function startSync(reconnect = false) {
-  if (connecting || activating) return;
-  clearTimeout(retryTimer);
-  retryTimer = undefined;
-  stopApproval?.();
-  stopWorkspace();
-  approvedWorkspace = undefined;
-  approvalStatus = '';
-  connecting = true;
   syncError = '';
   syncStatus = 'Connecting to Firestore';
+  const version = ++workspaceVersion;
+  const destination = cloud.forAccount(account.accountId, (error) => {
+    if (version === workspaceVersion && session === account) showSyncError(error);
+  });
+  remote = destination;
+  const onlyCurrent = (callback) => (value) => {
+    if (remote === destination && session === account) callback(value);
+  };
+  watchEntries();
+  subscriptions = [
+    remote.watch('tasks', onlyCurrent((tasks) => { data.tasks = tasks; render(); })),
+    remote.watchValue('timer', onlyCurrent((value) => { data.timer = value ?? null; render(); })),
+    remote.watchValue('goals', onlyCurrent((value) => { data.goals = normalizeGoals(value); render(); })),
+    ...['habits', 'habitChecks'].map((type) => remote.watch(type, onlyCurrent((items) => {
+      data[type] = items;
+      loadedHabitCollections.add(type);
+      if (type === 'habits') watchLinkedEntries();
+      render();
+    }), onlyCurrent(showHabitSyncError))),
+  ];
+  scheduleReconnect();
   render();
-  try {
-    if (!cloud) cloud = await connect(firebaseConfig);
-    else if (reconnect) await cloud.reconnect();
-    deviceId = await cloud.browserId();
-    approvalStatus = 'checking';
-    syncStatus = 'Checking browser approval';
-    scheduleReconnect();
-    render();
-    stopApproval = cloud.watchApproval(deviceId, (workspace, metadata) => {
-      const valid = typeof workspace === 'string' && workspace.trim() && !workspace.includes('/');
-      if (!valid && metadata.fromCache) return;
-      if (!metadata.fromCache) resetReconnect();
-      if (approvalStatus === 'checking') syncError = '';
-      if (activeWorkspace !== workspace) stopWorkspace();
-      approvedWorkspace = valid ? workspace : undefined;
-      approvalStatus = valid ? 'approved' : 'missing';
-      if (!approvedWorkspace) {
-        syncError = '';
-        syncStatus = 'Waiting for browser approval';
-        render();
-        return;
-      }
-      safe(activateWorkspace);
-    }, (error) => {
-      resetReconnect();
-      approvalStatus = 'failed';
-      showSyncError(error);
-    });
-  } catch (error) {
-    showSyncError(error);
-  } finally {
-    connecting = false;
-  }
-}
-
-async function activateWorkspace() {
-  const workspace = approvedWorkspace;
-  if (!workspace || activeWorkspace === workspace || activating) return;
-  activating = true;
-  syncError = '';
-  syncStatus = 'Preparing Firestore sync';
-  render();
-  try {
-    const destination = cloud.forWorkspace(workspace, showSyncError);
-    remote = destination;
-    activeWorkspace = workspace;
-    data = blank();
-    watchEntries();
-    subscriptions = [
-      remote.watch('tasks', (tasks) => { data.tasks = tasks; render(); }),
-      remote.watchValue('timer', (value) => { data.timer = value ?? null; render(); }),
-      remote.watchValue('goals', (value) => { data.goals = normalizeGoals(value); render(); }),
-      ...['habits', 'habitChecks'].map((type) => remote.watch(type, (items) => {
-        data[type] = items;
-        loadedHabitCollections.add(type);
-        if (type === 'habits') watchLinkedEntries();
-        render();
-      }, showHabitSyncError)),
-    ];
-  } catch (error) {
-    showSyncError(error);
-  } finally {
-    activating = false;
-    render();
-    if (approvedWorkspace && approvedWorkspace !== workspace) safe(activateWorkspace);
-  }
-}
-
-async function importLocalChanges() {
-  if (!remote || importInProgress || importedWorkspace === remote) return;
-  const destination = remote;
-  const workspace = activeWorkspace;
-  importInProgress = true;
-  try {
-    let legacyError;
-    try { await destination.mergeLegacyRaji(); }
-    catch (error) { legacyError = error; }
-    for (const types of [['entries', 'tasks'], ['habits'], ['habitChecks']]) {
-      if (remote !== destination) return;
-      await copyBrowserLogs(destination, workspace, types);
-    }
-    const localTimer = loadSharedLocal().timer;
-    if (remote === destination && localTimer) await destination.copyLocalTimer(localTimer);
-    if (legacyError) throw legacyError;
-    if (remote === destination) {
-      importedWorkspace = destination;
-      importError = '';
-    }
-  } catch (error) {
-    if (remote === destination) {
-      importError = 'Some older logs have not been added to the shared workspace yet. New changes still sync.';
-      if (['unavailable', 'deadline-exceeded', 'aborted'].includes(error.code)) {
-        setTimeout(() => {
-          if (remote === destination) safe(importLocalChanges);
-        }, 15000);
-      }
-    }
-  } finally {
-    importInProgress = false;
-    render();
-    if (remote && remote !== destination && syncStatus === 'Firestore connected') safe(importLocalChanges);
-  }
 }
 
 function showHabitSyncError(error) {
@@ -344,6 +218,7 @@ function showHabitSyncError(error) {
 
 function watchLinkedEntries() {
   if (!remote) return;
+  const destination = remote;
   const dates = data.habits.filter((habit) => !habit.deleting).flatMap((habit) => habit.versions)
     .filter((version) => version.source !== 'manual').map((version) => version.from).sort();
   const today = habitDay();
@@ -356,10 +231,12 @@ function watchLinkedEntries() {
   linkedLoading = Boolean(range);
   if (range) {
     linkedSubscription = remote.watchEntries(dayStart(first), dayStart(moveHabitDay(today, 1)), (entries) => {
+      if (remote !== destination) return;
       linkedEntries = entries;
       linkedLoading = false;
       render();
     }, (error) => {
+      if (remote !== destination) return;
       linkedLoading = false;
       showHabitSyncError(error);
     });
@@ -378,13 +255,13 @@ function tasksOrdered() {
 function sidebar() {
   const items = pages.map(([key, label]) =>
     '<button type="button" aria-label="' + label + '" data-action="page:' + key + '" class="nav-item ' + (page === key ? 'active' : '') + '"'
-    + (page === key ? ' aria-current="page"' : '') + '>' + icon(key, 19) + '<span>' + label + '</span></button>');
+    + (page === key ? ' aria-current="page"' : '') + '>' + icon(key === 'admin' ? 'settings' : key, 19) + '<span>' + label + '</span></button>');
   return '<aside class="sidebar"><a class="brand" href="#today"><span class="brand-mark">' + icon('logo', 19)
     + '</span><span>streakraj<span class="brand-period">.</span></span></a>'
     + '<nav aria-label="Main navigation">' + items.join('') + '</nav>'
     + '<div class="sidebar-bottom">'
     + action('Settings', 'page:settings', 'settings', 'nav-item' + (page === 'settings' ? ' active' : ''), 'aria-label="Settings"')
-    + '<div class="profile"><div class="avatar ' + profile.color + '">' + profile.initial + '</div><div><strong>' + profile.name + '</strong><small>'
+    + '<div class="profile"><div class="avatar">' + escape(profileName[0]) + '</div><div><strong>' + escape(profileName) + '</strong><small>'
     + (syncError ? 'Sync error' : syncStatus) + '</small></div></div></div></aside>';
 }
 
@@ -396,9 +273,7 @@ function toolbar() {
     + iconButton('Previous day', 'date:prev', 'left') + action(today ? 'Today' : shortDate(dayDate(day)), 'date:today', 'calendar', 'date-current', 'title="Jump to today"')
     + iconButton('Next day', 'date:next', 'right') + '</div>')
     + action('Quick add', 'add', 'plus', 'button primary quick-add', 'aria-label="Quick add"')
-    + '<button type="button" class="button switch-profile" data-action="profile:switch" title="Switch profile" aria-label="Switch profile, currently '
-    + profile.name + '"><span class="avatar ' + profile.color + '" aria-hidden="true">' + profile.initial + '</span>'
-    + profile.name + icon('switchProfile', 15) + '</button></div></header>';
+    + action('Sign out', 'account:sign-out', null) + '</div></header>';
 }
 
 function focusCard() {
@@ -674,36 +549,34 @@ function breakdown(items, format) {
 }
 
 function settingsPage() {
-  const approval = deviceId && approvalStatus === 'missing'
-    ? '<p>Check <code>syncDevices/' + escape(deviceId)
-      + '</code> in Firestore. Its <code>workspace</code> field must be a string with the same value as your other approved browsers.</p>'
-    : approvedWorkspace ? '<p>Workspace <code>' + escape(approvedWorkspace) + '</code></p>' : '';
   return '<div class="settings-grid">' + panel('Daily goals', '<p>Study ' + duration(data.goals.minutes) + ' · ' + number(data.goals.calories) + ' kcal · '
     + number(data.goals.protein) + ' g protein · ' + litres(data.goals.water) + ' L water</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
+    + panel('Account', '<p>Signed in as <strong>' + escape(account.email) + '</strong></p>')
     + panel('Sync', '<p>' + syncStatus + '</p>'
-      + (deviceId ? '<p>Browser ID <code>' + escape(deviceId) + '</code></p>' : '') + approval
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
-      + (importError ? '<p role="status">' + escape(importError) + '</p>' : '')
-      + '<div class="settings-actions">'
-      + (firebaseConfig && (!remote || syncError) ? action('Retry sync', 'cloud:retry', null) : '')
-      + (deviceId && !approvedWorkspace ? action('Copy browser ID', 'cloud:copy-id', null) : '')
-      + action('Export JSON', 'export', 'download') + (data.demo ? action('Start fresh', 'fresh', null) : '') + '</div>')
+      + '<div class="settings-actions">' + action('Retry sync', 'cloud:retry', null)
+      + action('Export JSON', 'export', 'download') + '</div>')
     + panel('Reminders', '<p>Task alerts run while this website is open. System notifications depend on browser permission.</p>'
       + action('Enable notifications', 'notifications', 'bell')) + '</div>';
 }
 
+function adminPage() {
+  return panel('User accounts', '<p class="empty">Approve a Google email. The user can then sign in to their own dashboard.</p>',
+    action('Create user', 'account:create', 'plus', 'button primary'));
+}
+
 function render() {
+  if (session !== account) return;
   const current = page === 'today' ? 'Today' : pages.find(([key]) => key === page)?.[1] || 'Settings';
-  const title = page === 'today' && day === dateKey() ? 'Today, ' + profile.name + '.' : current;
+  const title = page === 'today' && day === dateKey() ? 'Today, ' + escape(profileName) + '.' : current;
   const date = dateLabel(dayDate(page === 'habits' ? habitDay() : day));
   const entries = getEntries();
   root.innerHTML = sidebar() + '<div class="workspace">' + toolbar() + '<main id="main">'
     + '<div class="page-heading"><div><div class="date-label">' + escape(date) + '</div><h1>' + title + '</h1></div>'
-    + (data.demo ? '<div class="sample-control"><span>Sample data</span>' + action('Start fresh', 'fresh', null, 'text-button') + '</div>' : '')
-    + '</div>' + (firebaseConfig && page !== 'settings' && (syncError || !remote)
-      ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Entries stay in this browser until Firestore connects.')
+    + '</div>' + (page !== 'settings' && (syncError || !remote)
+      ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Connecting to your account…')
         + '</span>' + action('Sync settings', 'page:settings', null, 'text-button') + '</div>' : '')
-    + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
+    + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : page === 'admin' ? adminPage() : sectionPage(entries))
     + '</main></div>';
 }
 
@@ -889,10 +762,8 @@ function goalForm() {
     + numeric('Calories (kcal)', 'calories', data.goals.calories, { step: 1, min: 1 })
     + numeric('Protein (g)', 'protein', data.goals.protein, { min: 1 })
     + numeric('Water (L)', 'water', data.goals.water, { min: 0.001, step: 0.001 }), async (values) => {
-    if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
     const newGoals = Object.fromEntries(['minutes', 'calories', 'protein', 'water'].map((key) => [key, Number(values.get(key))]));
-    if (remote) await remote.goals(newGoals);
-    else { data.goals = newGoals; persist(); }
+    await activeAccount().goals(newGoals);
     notify('Daily goals saved');
   });
 }
@@ -944,7 +815,7 @@ async function toggleHabitCheck(habit, onDay) {
   const check = { id: checkId(habit, onDay), habitId: habit.id, day: onDay };
   if (state.status === 'done') {
     await remove('habitChecks', check.id);
-    notify('Check-in removed', () => put('habitChecks', check));
+    if (session === account) notify('Check-in removed', () => put('habitChecks', check));
   } else {
     await put('habitChecks', check);
     checks.add(check.id);
@@ -952,13 +823,14 @@ async function toggleHabitCheck(habit, onDay) {
     const message = onDay === today && habitMilestones.includes(current)
       ? habit.title + ' · ' + current + ' scheduled days in a row!'
       : habit.title + ' completed';
-    notify(message, () => remove('habitChecks', check.id));
+    if (session === account) notify(message, () => remove('habitChecks', check.id));
   }
 }
 
 async function archiveHabit(habit) {
   if (!habit || habit.archivedOn || habit.deleting) return;
   await put('habits', { ...habit, archivedOn: habitDay() });
+  if (session !== account) return;
   notify('Habit archived', () => {
     if (data.habits.some((item) => item.id === habit.id && !item.deleting)) return put('habits', habit);
   });
@@ -968,19 +840,7 @@ function confirmHabitDeletion(habit) {
   if (!habit) return;
   openForm('Delete habit?', '<p>This permanently removes <strong>' + escape(habit.title)
     + '</strong> and its streak history. Your study, water, and workout logs stay in your activity history.</p>', async () => {
-    if (activating) throw new Error('Sync is getting ready. Try again in a moment.');
-    if (remote) {
-      try {
-        await remote.deleteHabit(habit.id);
-      } catch (error) {
-        if (error.code === 'permission-denied') throw new Error('Publish the latest Firestore rules before deleting habits.');
-        throw error;
-      }
-    } else {
-      data.habits = data.habits.filter((item) => item.id !== habit.id);
-      data.habitChecks = data.habitChecks.filter((check) => check.habitId !== habit.id);
-      persist();
-    }
+    await activeAccount().deleteHabit(habit.id);
     if (selectedHabit === habit.id) {
       selectedHabit = undefined;
       selectedMonth = undefined;
@@ -1026,29 +886,18 @@ function go(destination) {
   render();
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
-window.addEventListener('popstate', () => {
-  profile = selectedProfile(location.search) ?? profile;
-  document.title = 'StreakRaj · ' + profile.name;
-  go(location.hash.slice(1));
-});
+window.addEventListener('popstate', () => go(location.hash.slice(1)));
 
-function chooseProfile() {
-  openForm('Switch profile', '<p class="empty">RAJ and RAJI use the same shared data.</p><div class="quick-menu">'
-    + Object.values(profiles).map(({ id, name }) => action(name, 'choose-profile:' + id, 'switchProfile',
-      'button' + (id === profile.id ? ' primary' : ''))).join('') + '</div>', null);
-  editor.querySelector('.form-actions').hidden = true;
-  editor.querySelector('.quick-menu').onclick = (event) => {
-    const id = event.target.closest('[data-action]')?.dataset.action.split(':')[1];
-    if (!Object.hasOwn(profiles, id)) return;
-    profile = profiles[id];
-    const url = new URL(location.href);
-    url.searchParams.set('profile', id);
-    history.replaceState(null, '', url);
-    document.title = 'StreakRaj · ' + profile.name;
-    editor.close();
-    render();
-    root.querySelector('.switch-profile')?.focus();
-  };
+function createUserForm() {
+  if (!account.admin) return;
+  openForm('Create user',
+    '<label>Google email<input type="email" name="email" autocomplete="off" maxlength="254" required></label>'
+    + '<label>Display name<input name="displayName" maxlength="48" required></label>',
+    async (fields) => {
+      const email = normalizeGoogleEmail(fields.get('email'));
+      await cloud.createAccount(email, validateDisplayName(fields.get('displayName')));
+      notify('Access approved for ' + email);
+    }, { submit: 'Approve access' });
 }
 
 function pickDay(next) {
@@ -1062,32 +911,13 @@ function pickDay(next) {
 }
 
 async function exportData() {
-  const snapshot = remote ? { ...data, ...await remote.export() } : data;
+  const snapshot = { ...data, ...await activeAccount().export() };
   const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = 'streakraj-' + dateKey() + '.json';
+  anchor.download = 'streakraj-' + account.accountId + '-' + dateKey() + '.json';
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function copyBrowserLogs(destination, workspace, types) {
-  const local = loadSharedLocal();
-  const marker = 'streak.copied.' + firebaseConfig.projectId + '.' + workspace;
-  let copied = new Set();
-  try { copied = new Set(JSON.parse(localStorage.getItem(marker) || '[]')); }
-  catch { /* The import also checks existing Firestore documents. */ }
-  const keyFor = ({ type, item }) => type + '/' + item.id;
-  const logs = types.flatMap((type) =>
-    local[type].filter((item) => !item.id.startsWith('demo-')).map((item) => ({ type, item })))
-    .filter((log) => !copied.has(keyFor(log)));
-  if (!logs.length) return;
-  await destination.copyMissing(logs);
-  try {
-    const latest = JSON.parse(localStorage.getItem(marker) || '[]');
-    localStorage.setItem(marker, JSON.stringify([...new Set([...latest, ...logs.map(keyFor)])]));
-  }
-  catch { /* Browser storage may be unavailable. */ }
 }
 
 async function requestNotifications() {
@@ -1101,14 +931,15 @@ const notificationWorker = 'serviceWorker' in navigator
   ? navigator.serviceWorker.register('./reminders.js').catch(() => null)
   : Promise.resolve(null);
 navigator.serviceWorker?.addEventListener('message', (event) => {
-  if (event.data === 'open-shared-tasks') go('tasks');
+  if (event.data?.type === 'open-tasks' && event.data.uid === account.accountId) go('tasks');
 });
 
 async function showSystemReminder(title, tag) {
   const worker = await notificationWorker;
   try {
-    const heading = 'StreakRaj · ' + profile.name;
-    if (worker?.active) await worker.showNotification(heading, { body: title, tag, data: { profile: profile.id } });
+    if (session !== account) return;
+    const heading = 'StreakRaj · ' + profileName;
+    if (worker?.active) await worker.showNotification(heading, { body: title, tag, data: { uid: account.accountId } });
     else {
       const notice = new Notification(heading, { body: title, tag });
       notice.onclick = () => { window.focus(); go('tasks'); };
@@ -1117,11 +948,12 @@ async function showSystemReminder(title, tag) {
 }
 
 function showDueReminders() {
+  if (session !== account) return;
   const now = Date.now();
   const due = data.tasks.filter((task) => !task.done && task.remind
     && task.remind <= now && now - task.remind <= 600000);
   for (const task of due) {
-    const key = 'streak.reminded.' + task.id + '.' + task.remind;
+    const key = 'streak.reminded.' + account.accountId + '.' + task.id + '.' + task.remind;
     if (notified.has(key)) continue;
     notified.add(key);
     try {
@@ -1136,10 +968,14 @@ function showDueReminders() {
 }
 
 root.addEventListener('click', (event) => {
+  if (session !== account) return;
   const command = event.target.closest('[data-action]')?.dataset.action;
   if (!command) return;
   const [type, key, detail] = command.split(':');
-  if (type === 'profile' && key === 'switch') return chooseProfile();
+  if (type === 'account') {
+    if (key === 'create') return createUserForm();
+    if (key === 'sign-out') return safe(() => cloud.signOut());
+  }
   if (type === 'habit') {
     const habit = data.habits.find((item) => item.id === detail);
     if (key === 'new' || key === 'edit') return habitForm(habit);
@@ -1185,11 +1021,12 @@ root.addEventListener('click', (event) => {
     });
   }
   if (type === 'quick') {
-    const exercise = quickSets[key];
+      const exercise = quickSets[key];
     const entry = { id: uid(), at: Date.now(), kind: 'training', mode: 'Quick set',
       ...exercise, sets: 1 };
     safe(async () => {
       await put('entries', entry);
+      if (session !== account) return;
       pickDay(dateKey());
       notify(entry.title + ' · ' + entry.reps + ' reps logged', () => remove('entries', entry.id));
     });
@@ -1198,22 +1035,6 @@ root.addEventListener('click', (event) => {
   if (type === 'export') safe(exportData);
   if (type === 'notifications') safe(requestNotifications);
   if (type === 'cloud' && key === 'retry') safe(retrySync);
-  if (type === 'cloud' && key === 'copy-id' && deviceId) safe(async () => {
-    await navigator.clipboard.writeText(deviceId);
-    notify('Browser ID copied');
-  });
-  if (type === 'fresh') {
-    const previous = data;
-    data = { ...data, demo: false, entries: data.entries.filter((entry) => !entry.id.startsWith('demo-')),
-      tasks: data.tasks.filter((task) => !task.id.startsWith('demo-')) };
-    persist();
-    notify('Sample data removed', () => {
-      data.entries.push(...previous.entries.filter((entry) => entry.id.startsWith('demo-')));
-      data.tasks.push(...previous.tasks.filter((task) => task.id.startsWith('demo-')));
-      data.demo = true;
-      persist();
-    });
-  }
   if (type === 'add') {
     openForm('Quick add', '<div class="quick-menu">'
       + action('Study session', 'choose:study', 'study') + action('Exercise', 'choose:training', 'training')
@@ -1244,9 +1065,6 @@ function tick() {
   if (display) display.textContent = clock(elapsed(data.timer));
 }
 
-window.addEventListener('storage', (event) => {
-  if (!remote && event.key === storageKey) { data = loadSharedLocal(); render(); }
-});
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { tick(); showDueReminders(); }
 });
@@ -1254,11 +1072,7 @@ document.addEventListener('visibilitychange', () => {
 go(location.hash.slice(1));
 setInterval(tick, 1000);
 setInterval(showDueReminders, 10000);
-if (firebaseConfig) {
-  safe(startSync);
-  window.addEventListener('online', () => {
-    if (approvalStatus === 'checking' || syncError || syncStatus === 'Waiting for Firestore'
-        || syncStatus === 'Changes waiting to sync') safe(retrySync);
-    else if (remote && importError) safe(importLocalChanges);
-  });
-}
+safe(startSync);
+window.addEventListener('online', () => {
+  if (syncError || syncStatus === 'Waiting for Firestore' || syncStatus === 'Changes waiting to sync') safe(retrySync);
+});
