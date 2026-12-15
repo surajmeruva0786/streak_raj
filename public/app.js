@@ -450,6 +450,9 @@ function streakCard(habit, context, stats, state, compact = false) {
   if (state.source === 'nutrition' && state.status === 'due' && state.foodLogged && !state.caloriesMet) {
     encouragement = 'Today’s calories are over the allowed limit. Your next scheduled day is a fresh start.';
   }
+  if (state.source === 'steps' && state.status === 'due') {
+    encouragement = 'Update today’s step total to see how close you are to your target.';
+  }
   if ((state.source === 'protein' || (state.source === 'nutrition' && (!state.foodLogged || state.caloriesMet))) && state.status === 'due') {
     encouragement = 'Log your meals to see how close you are to your protein target.';
   }
@@ -499,6 +502,7 @@ function habitProgress(state) {
   if (state.source === 'manual') return state.status === 'done' ? 'Done' : 'Ready to check in';
   if (linkedLoading) return 'Loading linked logs…';
   if (state.source === 'study') return duration(Math.floor(state.amount)) + ' / ' + duration(state.target);
+  if (state.source === 'steps') return number(state.amount) + ' / ' + number(state.target) + ' steps';
   if (state.source === 'water') return litres(state.amount) + ' / ' + litres(state.target) + ' L';
   if (state.source === 'nutrition') return state.foodLogged
     ? number(state.calories) + ' / ' + number(state.target.calories + calorieAllowance) + ' kcal limit · '
@@ -942,6 +946,8 @@ function habitForm(habit) {
     + select('How it counts', 'source', Object.values(sources), sourceLabel)
     + '<div data-goal="study">' + numeric('Study minutes', 'studyGoal', schedule?.source === 'study' ? schedule.target : 120, { min: 1, step: 1 }) + '</div>'
     + '<div data-goal="water">' + numeric('Litres of water', 'waterGoal', schedule?.source === 'water' ? schedule.target : data.goals.water, { min: 0.001, step: 0.001 }) + '</div>'
+    + '<div data-goal="steps">' + numeric('Daily step target', 'stepsGoal',
+      schedule?.source === 'steps' ? schedule.target : '', { min: 1, step: 1 }) + '</div>'
     + '<div data-goal="nutrition"><div class="field-pair">'
     + numeric('Calorie target (kcal)', 'caloriesGoal', calories, { min: 1 })
     + numeric('Protein target (g)', 'proteinGoal', protein, { min: 0.1 }) + '</div>'
@@ -959,6 +965,7 @@ function habitForm(habit) {
     if (targets.some((amount) => !Number.isFinite(amount) || amount <= 0)) {
       throw new Error('Enter targets greater than zero.');
     }
+    if (source === 'steps' && !Number.isSafeInteger(target)) throw new Error('Enter a whole-number step target.');
     const latest = habit && data.habits.find((item) => item.id === habit.id);
     if (habit && (!latest || latest.archivedOn || latest.deleting)) throw new Error('This habit is no longer editable.');
     const next = updateHabit(latest, latest?.id || uid(), getText(values, 'title'), { days, source, target }, habitDay());

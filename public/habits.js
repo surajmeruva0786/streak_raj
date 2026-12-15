@@ -1,3 +1,5 @@
+import { stepTotalId } from './model.js';
+
 const indiaDate = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
 });
@@ -7,6 +9,7 @@ export const sources = {
   manual: 'Manual check-in',
   study: 'Study time',
   water: 'Water intake',
+  steps: 'Steps logged',
   nutrition: 'Nutrition (calories + protein)',
   gym: 'Gym log',
 };
@@ -44,8 +47,12 @@ export function indexHabitEntries(entries) {
   for (const entry of entries) {
     if (entry.id.startsWith('demo-')) continue;
     const day = habitDay(entry.at);
-    const progress = days.get(day) ?? { study: 0, water: 0, gym: 0, calories: 0, protein: 0, foodLogged: false };
+    const progress = days.get(day) ?? { study: 0, water: 0, gym: 0, calories: 0, protein: 0, foodLogged: false, steps: 0 };
     if (entry.kind === 'study') progress.study += entry.seconds / 60;
+    if (entry.kind === 'steps') {
+      if (entry.id === stepTotalId(day)) progress.stepTotal = entry.steps;
+      else progress.steps += entry.steps;
+    }
     if (entry.kind === 'food') {
       if (typeof entry.litres === 'number') {
         if (Number.isFinite(entry.litres)) progress.water += entry.litres;
@@ -58,6 +65,7 @@ export function indexHabitEntries(entries) {
     if (entry.kind === 'training' && entry.mode === 'Gym') progress.gym = 1;
     days.set(day, progress);
   }
+  for (const progress of days.values()) progress.steps = progress.stepTotal ?? progress.steps;
   return days;
 }
 

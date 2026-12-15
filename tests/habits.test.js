@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { stepTotalId } from '../public/model.js';
 import { dayStart, everyDay, habitState, habitStats, indexHabitEntries, sources, updateHabit } from '../public/habits.js';
 
 const day = '2026-12-15';
@@ -69,4 +70,20 @@ test('switching a legacy habit to Nutrition preserves past results and starts bo
   const changed = updateHabit(combined, combined.id, 'Nutrition', { ...settings, target: { calories: 1800, protein: 80 } }, nextDay);
   assert.equal(changed.versions.at(-1).target.protein, 80);
   assert.equal(changed.versions.at(-1).from, '2026-12-17');
+});
+
+test('step habits use the replacement total and fall back to old entries when needed', () => {
+  assert.equal(sources.steps, 'Steps logged');
+  const walking = habit('steps', 10000);
+  const old = [
+    { id: 'steps-1', kind: 'steps', at: dayStart(day), steps: 6000 },
+    { id: 'steps-2', kind: 'steps', at: dayStart(day), steps: 4000 },
+  ];
+  const update = { id: stepTotalId(day), kind: 'steps', at: dayStart(day), steps: 9999 };
+  assert.equal(outcome(walking, old), 'done');
+  assert.equal(outcome(walking, [update, ...old], day), 'due');
+  assert.equal(outcome(walking, [...old, { ...update, steps: 0 }]), 'missed');
+  assert.equal(outcome(walking, [...old, { ...update, steps: 10000 }]), 'done');
+  assert.equal(outcome(walking, []), 'missed');
+  assert.equal(outcome(walking, [{ ...update, id: stepTotalId(nextDay), at: dayStart(nextDay), steps: 12000 }]), 'missed');
 });
