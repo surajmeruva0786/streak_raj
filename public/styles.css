@@ -388,3 +388,52 @@ button.habit-day:hover { border-color: var(--purple); }
 .streak-week .current b { outline: 1px solid #ac623b; outline-offset: 1px; }
 .streak-week .off b { background: transparent; }
 .streak-card .streak-next { font-size: 11px; font-weight: 700; }
+
+.analysis-layout { display: grid; gap: 15px; min-width: 0; }
+.analysis-period { display: flex; gap: 5px; }
+.analysis-period .button { white-space: nowrap; padding-inline: 9px; }
+.analysis-help, .analysis-legend, .analysis-axis { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.analysis-help { margin: 4px 0 12px; }
+.analysis-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 8px; }
+.analysis-metric { display: grid; align-content: start; gap: 4px; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #fbfafc; color: var(--ink); min-width: 0; }
+.analysis-metric[aria-pressed="true"] { border-color: #9f85d7; background: #f2edfa; }
+.analysis-metric:hover { border-color: #9f85d7; }
+.analysis-metric span { font-size: 13px; font-weight: 700; }
+.analysis-metric strong { font-size: 20px; letter-spacing: -.035em; color: var(--chart-fill); }
+.analysis-metric small { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.analysis-metric.violet, .analysis-plot.violet { --chart-fill: #6543ab; }
+.analysis-metric.mint, .analysis-plot.mint { --chart-fill: #257255; }
+.analysis-metric.blue, .analysis-plot.blue { --chart-fill: #2c6389; }
+.analysis-metric.orange, .analysis-plot.orange { --chart-fill: #a95031; }
+.analysis-scroll { overflow-x: auto; padding: 0 3px 5px; }
+.analysis-chart-inner { min-width: max(100%, calc(var(--days) * 21px)); }
+.analysis-plot {
+  position: relative; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+  gap: clamp(2px, .45vw, 7px); align-items: end; height: clamp(130px, 22vw, 215px);
+  margin-top: 9px; border-bottom: 1px solid var(--line);
+  background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), #f0edf5 calc(25% - 1px) 25%);
+}
+.analysis-plot button { position: relative; display: flex; align-items: end; justify-content: center; height: 100%; min-width: 0; border: 0; background: transparent; padding: 0; }
+.analysis-plot button span { display: block; width: 100%; max-width: 54px; border-radius: 5px 5px 0 0; background: var(--chart-fill); opacity: .62; }
+.analysis-plot button[aria-pressed="true"] { background: #8f72c21a; }
+.analysis-plot button[aria-pressed="true"] span, .analysis-plot button:hover span { opacity: 1; }
+.analysis-plot button.unlogged span { border-top: 2px dotted #a39ab0; background: transparent; }
+.analysis-target { position: absolute; width: 100%; border-top: 2px dashed #766785; opacity: .65; pointer-events: none; z-index: 1; }
+.analysis-legend, .analysis-axis { display: flex; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.analysis-legend i { display: inline-block; width: 18px; vertical-align: middle; margin-right: 4px; border-top: 2px dashed #766785; }
+.analysis-axis { margin-top: 5px; }
+.analysis-selection { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.analysis-selection strong { color: var(--ink); }
+.analysis-notes { padding: 0 0 0 18px; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.analysis-notes li + li { margin-top: 6px; }
+.analysis-subheading { font-size: 13px; margin: 14px 0 6px; }
+.analysis-checks { list-style: none; padding: 0; }
+.analysis-checks li { padding: 8px 0; }
+.analysis-checks li div { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; font-size: 13px; }
+.analysis-checks li span { color: var(--muted); }
+.analysis-checks progress { display: block; width: 100%; height: 7px; margin-top: 6px; accent-color: var(--purple); }
+.analysis-deadlines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.analysis-deadlines div { background: #f5f0fc; border-radius: 9px; padding: 9px; }
+.analysis-deadlines dt { color: var(--muted); font-size: 12px; }
+.analysis-deadlines dd { font-weight: 750; color: var(--purple-deep); font-size: 19px; margin: 5px 0 0; }
+.analysis-entries summary { cursor: pointer; color: var(--purple-deep); font-size: 13px; font-weight: 650; padding: 6px 0; }

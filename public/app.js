@@ -1,3 +1,4 @@
+import { analysisHabits, analysisMetrics, buildAnalysis } from './analysis.js';
 import { focusGoal, goalDeadline, goalEncouragement, goalOrder, readGoal } from './goals.js';
 import { icon } from './icons.js';
 import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets, entriesForDay, stepTotalId } from './model.js';
@@ -12,7 +13,7 @@ const editor = document.querySelector('#editor');
 const toast = document.querySelector('#toast');
 const pages = [
   ['today', 'Today'], ['goals', 'Goals'], ['habits', 'Habits'], ['study', 'Study'], ['training', 'Training'],
-  ['food', 'Nutrition'], ['tasks', 'Tasks'], ['history', 'History'],
+  ['food', 'Nutrition'], ['tasks', 'Tasks'], ['analysis', 'Analysis'], ['history', 'History'],
 ];
 const foods = {
   'Protein oats · 100 g': [350, 26],
@@ -47,6 +48,11 @@ let linkedLoading = false;
 const loadedHabitCollections = new Set();
 let goalsLoaded = false;
 let goalSyncError = '';
+let analysisRange = 7;
+let analysisMetric = 'study';
+let analysisDay;
+let analysisReady = false;
+let entryWatchVersion = 0;
 
 const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
@@ -139,10 +145,14 @@ function watchEntries() {
   entrySubscription?.();
   if (!remote) return;
   const destination = remote;
-  const start = new Date(shiftDay(day, -6) + 'T00:00:00').getTime();
+  const analysis = page === 'analysis';
+  const version = ++entryWatchVersion;
+  if (analysis) analysisReady = false;
+  const start = new Date(shiftDay(day, analysis ? 1 - analysisRange * 2 : -6) + 'T00:00:00').getTime();
   const end = new Date(shiftDay(day, 1) + 'T00:00:00').getTime();
   entrySubscription = remote.watchEntries(start, end, (entries, metadata) => {
-    if (remote !== destination) return;
+    if (remote !== destination || version !== entryWatchVersion) return;
+    if (analysis && !metadata.fromCache) analysisReady = true;
     syncStatus = metadata.hasPendingWrites ? 'Changes waiting to sync'
       : metadata.fromCache ? 'Waiting for Firestore' : 'Firestore connected';
     data.entries = entries;
@@ -283,7 +293,8 @@ function toolbar() {
     + (pages.find(([key]) => key === page)?.[1] || 'Settings') + '</strong></span>'
     + '<div class="toolbar-actions">' + (['habits', 'goals'].includes(page) ? '' : '<div class="day-picker">'
     + iconButton('Previous day', 'date:prev', 'left') + action(today ? 'Today' : shortDate(dayDate(day)), 'date:today', 'calendar', 'date-current', 'title="Jump to today"')
-    + iconButton('Next day', 'date:next', 'right') + '</div>')
+    + (page === 'analysis' && today ? '<span class="icon-button" aria-hidden="true">' + icon('right', 17) + '</span>'
+      : iconButton('Next day', 'date:next', 'right')) + '</div>')
     + action('Quick add', 'add', 'plus', 'button primary quick-add', 'aria-label="Quick add"')
     + action('Sign out', 'account:sign-out', null) + '</div></header>';
 }
@@ -633,7 +644,126 @@ function todayPage(entries) {
       action('View all', 'page:tasks', 'arrow', 'text-button')) + chart() + '</div></div>';
 }
 
+function analysisValue(metric, value) {
+  if (!Number.isFinite(value)) return '—';
+  return metric.key === 'study' ? duration(Math.round(value)) : number(value) + ' ' + metric.unit;
+}
+
+function analysisChart(metric, days, selected) {
+  const values = days.map(({ values }) => values[metric.key]);
+  const max = Math.max(1, metric.target ?? 0, ...values.filter(Number.isFinite)) * 1.08;
+  const plot = '<div class="analysis-plot ' + metric.color + '">'
+    + (metric.target === null ? '' : '<span class="analysis-target" aria-hidden="true" style="bottom:'
+      + (metric.target / max * 100) + '%"></span>')
+    + days.map(({ day: date }, index) => {
+      const amount = values[index];
+      const recorded = Number.isFinite(amount);
+      const label = shortDate(dayDate(date)) + ' · ' + (recorded ? analysisValue(metric, amount) : 'No log');
+      return '<button type="button" data-action="analysis:day:' + date + '" aria-pressed="' + (date === selected.day)
+        + '" aria-label="' + escape(label) + '" title="' + escape(label) + '" class="' + (recorded ? 'recorded' : 'unlogged') + '">'
+        + '<span style="height:' + (recorded ? Math.max(2, amount / max * 100) : 0) + '%"></span></button>';
+    }).join('') + '</div>';
+  const rangeText = shortDate(dayDate(days[0].day)) + ' – ' + shortDate(dayDate(days.at(-1).day));
+  return panel(metric.label + ' by day', '<div class="analysis-legend"><span>' + rangeText + '</span>'
+    + (metric.target === null ? '' : '<span><i></i> Daily goal ' + analysisValue(metric, metric.target) + '</span>') + '</div>'
+    + '<div class="analysis-scroll"><div class="analysis-chart-inner" style="--days:' + days.length + '">'
+    + plot + '<div class="analysis-axis">' + [days[0], days[Math.floor(days.length / 2)], days.at(-1)].map(({ day: date }) =>
+      '<span>' + shortDate(dayDate(date)) + '</span>').join('') + '</div></div></div>'
+    + '<p class="analysis-selection"><strong>' + escape(dateLabel(dayDate(selected.day))) + '</strong> · '
+    + (selected.values[metric.key] === null ? 'No log' : analysisValue(metric, selected.values[metric.key])) + '</p>');
+}
+
+function analysisCards(metrics) {
+  return '<div class="analysis-metrics" aria-label="Choose a metric">' + metrics.map((metric) => {
+    const difference = metric.average === null || metric.previousAverage === null ? null : metric.average - metric.previousAverage;
+    const change = difference === null ? 'Previous period has no comparable average'
+      : Math.abs(difference) < 0.05 ? 'Same as previous period'
+        : (difference > 0 ? '+' : '−') + analysisValue(metric, Math.abs(difference)) + ' vs previous period';
+    return '<button type="button" class="analysis-metric ' + metric.color + '" data-action="analysis:metric:' + metric.key
+      + '" aria-pressed="' + (analysisMetric === metric.key) + '"><span>' + metric.label + '</span>'
+      + '<strong>' + analysisValue(metric, metric.average) + '</strong>'
+      + '<small>' + (metric.average === null ? 'No logs in this period' : change) + '</small>'
+      + '<small>' + metric.logged + ' logged day' + (metric.logged === 1 ? '' : 's')
+      + (metric.hits === null ? '' : ' · ' + metric.hits + ' on goal') + '</small></button>';
+  }).join('') + '</div>';
+}
+
+function analysisHighlights(overview) {
+  const { days, activeDays, previousActiveDays, metrics } = overview;
+  const notes = [activeDays + ' of ' + days.length + ' days logged, compared with '
+    + previousActiveDays + ' in the previous period.'];
+  const candidates = metrics.filter((metric) => metric.target !== null && metric.logged > 0)
+    .sort((a, b) => a.hits / a.logged - b.hits / b.logged || b.logged - a.logged);
+  const weakest = candidates[0];
+  const strongest = candidates.at(-1);
+  if (weakest && weakest.hits < weakest.logged) {
+    notes.push('Focus on ' + weakest.label.toLowerCase() + '. You met the goal on ' + weakest.hits + ' of '
+      + weakest.logged + ' logged days.');
+  }
+  if (strongest?.hits && strongest !== weakest) {
+    notes.push(strongest.label + ' was your most consistent goal across logged days (' + strongest.hits + '/'
+      + strongest.logged + ').');
+  }
+  const subjects = new Map();
+  for (const { entries } of days) {
+    for (const entry of entries) {
+      if (entry.kind === 'study') subjects.set(entry.title, (subjects.get(entry.title) ?? 0) + entry.seconds);
+    }
+  }
+  const best = [...subjects].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  return panel('What stands out', '<ul class="analysis-notes">' + notes.map((line) => '<li>' + escape(line) + '</li>').join('')
+    + '</ul>' + (best.length ? '<h3 class="analysis-subheading">Most studied subjects</h3>'
+      + breakdown(new Map(best), (seconds) => duration(Math.floor(seconds / 60))) : ''));
+}
+
+function analysisHabitsPanel(days) {
+  if (habitSyncError || habitsWaiting()) return panel('Habit consistency', '<p class="empty">'
+    + escape(habitSyncError || 'Loading habits…') + '</p>');
+  const results = analysisHabits(data.habits, data.habitChecks, data.entries, days, habitDay());
+  return panel('Habit consistency', results.length ? '<ul class="analysis-checks">' + results.map(({ habit, done, pending, total }) =>
+    '<li><div><strong>' + escape(habit.title) + '</strong><span>' + done + ' / ' + total + ' complete'
+    + (pending ? ' · ' + pending + ' still due' : '') + '</span></div><progress aria-label="' + escape(habit.title)
+    + ' completion" value="' + done + '" max="' + total + '"></progress></li>').join('') + '</ul>'
+    : '<p class="empty">No scheduled habits in this period.</p>', action('Habits', 'page:habits', 'arrow', 'text-button'));
+}
+
+function analysisPlanning(days) {
+  const first = days[0].day;
+  const last = days.at(-1).day;
+  const due = data.tasks.filter((item) => item.due && dateKey(item.due) >= first && dateKey(item.due) <= last);
+  const goals = data.personalGoals.filter((item) => item.deadline >= first && item.deadline <= last);
+  const done = due.filter((item) => item.done).length;
+  const closed = goals.filter((item) => item.progress === 100).length;
+  return panel('Deadlines in this period', '<dl class="analysis-deadlines">'
+    + '<div><dt>Tasks marked done</dt><dd>' + done + ' / ' + due.length + '</dd></div>'
+    + (goalSyncError || !goalsLoaded ? '<div><dt>Personal goals</dt><dd>' + escape(goalSyncError || 'Loading…') + '</dd></div>'
+      : '<div><dt>Goals completed</dt><dd>' + closed + ' / ' + goals.length + '</dd></div>')
+    + '</dl>' + '<p class="analysis-help">Based on deadlines in this range and current completion status.</p>');
+}
+
+function analysisPage() {
+  const controls = '<div class="analysis-period" aria-label="Date range">'
+    + [7, 30].map((range) => action(range + ' days', 'analysis:range:' + range, null,
+      'button' + (analysisRange === range ? ' primary' : ''), 'aria-pressed="' + (analysisRange === range) + '"')).join('') + '</div>';
+  if (!analysisReady) return panel('Activity trends', '<p class="empty">'
+    + (syncError ? 'Could not load this period. Retry from Settings.' : 'Loading activity for this period…') + '</p>', controls);
+  const overview = buildAnalysis(data.entries, data.goals, day, analysisRange);
+  const selected = overview.days.find((item) => item.day === analysisDay) ?? overview.days.at(-1);
+  const metric = overview.metrics.find(({ key }) => key === analysisMetric);
+  return '<div class="analysis-layout">' + panel('Activity trends',
+    '<p class="analysis-help">Daily averages use logged days. Comparisons use the preceding '
+    + analysisRange + ' days. Today’s totals may still change.</p>' + analysisCards(overview.metrics), controls)
+    + analysisChart(metric, overview.days, selected)
+    + '<div class="detail-grid"><div class="detail-stack">' + analysisHighlights(overview) + analysisHabitsPanel(overview.days) + '</div>'
+    + '<div class="detail-stack">' + panel('Day breakdown',
+      '<p class="analysis-help">' + escape(dateLabel(dayDate(selected.day))) + '</p>'
+      + breakdown(new Map(overview.metrics.map((item) => [item.label, analysisValue(item, selected.values[item.key])])), (value) => value)
+      + '<details class="analysis-entries"><summary>Activity log (' + selected.entries.length + ')</summary>'
+      + entryRows(selected.entries) + '</details>') + analysisPlanning(overview.days) + '</div></div></div>';
+}
+
 function sectionPage(entries) {
+  if (page === 'analysis') return analysisPage();
   if (page === 'habits') return habitsPage();
   if (page === 'goals') return goalsPanel();
   if (page === 'tasks') return panel('Your tasks', taskRows(tasksOrdered()), action('New task', 'task:new', 'plus', 'button primary'));
@@ -757,8 +887,8 @@ function getDate(fields, key) {
   return value ? new Date(value).getTime() : null;
 }
 
-function stepForm() {
-  const selectedDay = day;
+function stepForm(item) {
+  const selectedDay = item ? dateKey(item.at) : day;
   const current = getEntries(selectedDay).find((entry) => entry.kind === 'steps');
   openForm('Update steps',
     '<p class="empty">' + escape(dateLabel(dayDate(selectedDay)))
@@ -775,7 +905,7 @@ function stepForm() {
 }
 
 function entryForm(kind, item) {
-  if (kind === 'steps') return stepForm();
+  if (kind === 'steps') return stepForm(item);
   const base = kind === 'water' ? '' : field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
     'title', item?.title, { required: true });
   const timestamp = item?.at ?? (day === dateKey() ? Date.now() : new Date(dayDate(day)).getTime());
@@ -1096,7 +1226,13 @@ editor.addEventListener('cancel', (event) => {
 
 function go(destination) {
   if (![...pages.map(([key]) => key), 'settings'].includes(destination)) destination = 'today';
+  const changedRange = (page === 'analysis') !== (destination === 'analysis');
   page = destination;
+  if (changedRange && page === 'analysis') {
+    if (day > dateKey()) day = dateKey();
+    analysisDay = day;
+  }
+  if (changedRange && remote) watchEntries();
   if (location.hash !== '#' + page) history.pushState(null, '', '#' + page);
   render();
 }
@@ -1104,8 +1240,10 @@ window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 window.addEventListener('popstate', () => go(location.hash.slice(1)));
 
 function pickDay(next) {
+  if (page === 'analysis' && next > dateKey()) return;
   if (day === next) return;
   day = next;
+  if (page === 'analysis') analysisDay = day;
   if (remote) {
     data.entries = [];
     watchEntries();
@@ -1207,11 +1345,21 @@ root.addEventListener('click', (event) => {
     selectedMonth = moveHabitDay(month + '-01', key === 'prev' ? -1 : 32).slice(0, 7);
     return render();
   }
+  if (type === 'analysis') {
+    if (key === 'range' && [7, 30].includes(Number(detail))) {
+      analysisRange = Number(detail);
+      analysisDay = day;
+      watchEntries();
+    }
+    if (key === 'metric' && analysisMetrics.some(({ key }) => key === detail)) analysisMetric = detail;
+    if (key === 'day') analysisDay = detail;
+    return render();
+  }
   if (type === 'page') return go(key);
   if (type === 'date') return pickDay(key === 'today' ? dateKey() : shiftDay(day, key === 'prev' ? -1 : 1));
   if (type === 'pick') return pickDay(key);
   if (type === 'edit') {
-    const item = getEntries().find((entry) => entry.id === key);
+    const item = getEntries(page === 'analysis' ? analysisDay ?? day : day).find((entry) => entry.id === key);
     if (item) entryForm(entryType(item), item);
     return;
   }

@@ -203,6 +203,13 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /10 <em>reps<\/em><\/div><div class="metric-sub">Goal 25/);
       assert.match(root.innerHTML, /24 <em>reps<\/em><\/div><div class="metric-sub">Goal 30/);
       assert.match(root.innerHTML, /Goal 12,500/);
+      goTo('analysis');
+      assert.match(root.innerHTML, /Activity trends[\s\S]*Day breakdown[\s\S]*Deadlines in this period/);
+      dashboardClick({ target: { closest: () => ({ dataset: { action: 'analysis:metric:squats' } }) } });
+      assert.match(root.innerHTML, /Squats by day/);
+      dashboardClick({ target: { closest: () => ({ dataset: { action: 'analysis:range:30' } }) } });
+      assert.match(root.innerHTML, /preceding 30 days/);
+
       assert.deepEqual(browserCalls, ['signOut', email.toLowerCase(), accountId]);
       await onSession(null);
       assert.equal(root.innerHTML, '');

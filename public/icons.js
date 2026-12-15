@@ -10,6 +10,7 @@ const paths = {
   water: 'M12 2C9 6 5 10 5 14a7 7 0 0 0 14 0c0-4-4-8-7-12Zm-3 12a3 3 0 0 0 3 3',
   switchProfile: 'M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4',
   tasks: 'M9 5h11M9 12h11M9 19h11M3 5l1 1 2-2M3 12l1 1 2-2M3 19l1 1 2-2',
+  analysis: 'M3 3v18h18M7 16v-4m5 4V7m5 9v-6',
   history: 'M3 12a9 9 0 1 0 2-6m-2-3v5h5m4-2v6l4 2',
   settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',
   left: 'm14 6-6 6 6 6', right: 'm10 6 6 6-6 6', arrow: 'M4 12h15m-6-6 6 6-6 6',
