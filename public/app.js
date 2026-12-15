@@ -320,14 +320,14 @@ function quickCard() {
 function metrics(entries) {
   const sum = totals(entries);
   const minutes = Math.floor(sum.seconds / 60);
-  const setLabel = sum.sets === 1 ? 'set' : 'sets';
   const values = [
     ['Study time', duration(minutes), 'Goal ' + duration(data.goals.minutes), minutes / data.goals.minutes, 'clock', 'lilac'],
-    ['Training', sum.sets + ' ' + setLabel, entries.filter((entry) => entry.kind === 'training').length + ' exercise logs', null, 'training', 'mint'],
     ['Calories', number(sum.calories) + ' <em>kcal</em>', 'Goal ' + number(data.goals.calories) + ' kcal', sum.calories / data.goals.calories, 'fire', 'peach'],
     ['Protein', number(sum.protein) + ' <em>g</em>', 'Goal ' + number(data.goals.protein) + ' g', sum.protein / data.goals.protein, 'protein', 'blue'],
     ['Water', litres(sum.water) + ' <em>L</em>', 'Goal ' + litres(data.goals.water) + ' L', sum.water / data.goals.water, 'water', 'aqua'],
-    ['Steps', number(sum.steps), 'Daily total', null, 'steps', 'mint'],
+    ['Push-ups', number(sum.pushUps) + ' <em>reps</em>', 'Goal ' + number(data.goals.pushUps), sum.pushUps / data.goals.pushUps, 'training', 'lilac'],
+    ['Squats', number(sum.squats) + ' <em>reps</em>', 'Goal ' + number(data.goals.squats), sum.squats / data.goals.squats, 'training', 'mint'],
+    ['Steps', number(sum.steps), 'Goal ' + number(data.goals.steps), sum.steps / data.goals.steps, 'steps', 'mint'],
   ];
   return '<section class="metric-grid" aria-label="Day summary">' + values.map(([label, amount, sub, progress, glyph, color]) =>
     '<article class="panel metric ' + color + '"><div class="metric-label"><span class="small-icon ' + color + '">'
@@ -684,7 +684,9 @@ function breakdown(items, format) {
 
 function settingsPage() {
   return '<div class="settings-grid">' + panel('Daily goals', '<p>Study ' + duration(data.goals.minutes) + ' · ' + number(data.goals.calories) + ' kcal · '
-    + number(data.goals.protein) + ' g protein · ' + litres(data.goals.water) + ' L water</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
+    + number(data.goals.protein) + ' g protein · ' + litres(data.goals.water) + ' L water</p>'
+    + '<p>' + number(data.goals.steps) + ' steps · ' + number(data.goals.pushUps) + ' push-ups · '
+    + number(data.goals.squats) + ' squats</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
     + panel('Account', '<p>Signed in as <strong>' + escape(account.email) + '</strong></p>')
     + panel('Sync', '<p>' + syncStatus + '</p>'
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
@@ -927,11 +929,21 @@ function alterTimer(mode) {
 }
 
 function goalForm() {
-  openForm('Edit daily goals', numeric('Study minutes', 'minutes', data.goals.minutes, { step: 1, min: 1 })
-    + numeric('Calories (kcal)', 'calories', data.goals.calories, { step: 1, min: 1 })
-    + numeric('Protein (g)', 'protein', data.goals.protein, { min: 1 })
-    + numeric('Water (L)', 'water', data.goals.water, { min: 0.001, step: 0.001 }), async (values) => {
-    const newGoals = Object.fromEntries(['minutes', 'calories', 'protein', 'water'].map((key) => [key, Number(values.get(key))]));
+  const fields = [
+    ['Study minutes', 'minutes', { step: 1, min: 1 }],
+    ['Calories (kcal)', 'calories', { step: 1, min: 1 }],
+    ['Protein (g)', 'protein', { min: 1 }],
+    ['Water (L)', 'water', { min: 0.001, step: 0.001 }],
+    ['Steps', 'steps', { step: 1, min: 1 }],
+    ['Push-ups', 'pushUps', { step: 1, min: 1 }],
+    ['Squats', 'squats', { step: 1, min: 1 }],
+  ];
+  openForm('Edit daily goals', fields.map(([label, key, options]) =>
+    numeric(label, key, data.goals[key], options)).join(''), async (values) => {
+    const newGoals = Object.fromEntries(fields.map(([, key]) => [key, Number(values.get(key))]));
+    if ([newGoals.steps, newGoals.pushUps, newGoals.squats].some((value) => !Number.isSafeInteger(value) || value < 1)) {
+      throw new Error('Enter positive whole numbers for steps, push-ups, and squats.');
+    }
     await activeAccount().goals(newGoals);
     notify('Daily goals saved');
   });
@@ -943,9 +955,9 @@ function habitForm(habit) {
   const sourceLabel = schedule ? sources[schedule.source] ?? sources.nutrition : sources.manual;
   const calories = schedule?.source === 'calories' ? schedule.target : schedule?.target?.calories ?? data.goals.calories;
   const protein = schedule?.source === 'protein' ? schedule.target : schedule?.target?.protein ?? data.goals.protein;
-  const movementSteps = schedule?.source === 'steps' ? schedule.target : schedule?.target?.steps;
-  const pushUps = schedule?.target?.pushUps ?? quickSets.push.reps;
-  const squats = schedule?.target?.squats ?? quickSets.squat.reps;
+  const movementSteps = schedule?.source === 'steps' ? schedule.target : schedule?.target?.steps ?? data.goals.steps;
+  const pushUps = schedule?.target?.pushUps ?? data.goals.pushUps;
+  const squats = schedule?.target?.squats ?? data.goals.squats;
   const checked = schedule?.days ?? everyDay;
   const options = [...everyDay.slice(1), 0].map((day) =>
     '<label><input type="checkbox" name="habitDay" value="' + day + '"' + (checked.includes(day) ? ' checked' : '')
@@ -956,7 +968,7 @@ function habitForm(habit) {
     + '<div data-goal="study">' + numeric('Study minutes', 'studyGoal', schedule?.source === 'study' ? schedule.target : 120, { min: 1, step: 1 }) + '</div>'
     + '<div data-goal="water">' + numeric('Litres of water', 'waterGoal', schedule?.source === 'water' ? schedule.target : data.goals.water, { min: 0.001, step: 0.001 }) + '</div>'
     + '<div data-goal="steps">' + numeric('Daily step target', 'stepsGoal',
-      schedule?.source === 'steps' ? schedule.target : '', { min: 1, step: 1 }) + '</div>'
+      schedule?.source === 'steps' ? schedule.target : data.goals.steps, { min: 1, step: 1 }) + '</div>'
     + '<div data-goal="movement"><div class="field-pair">'
     + numeric('Daily steps', 'movementStepsGoal', movementSteps, { min: 1, step: 1 })
     + numeric('Daily push-ups', 'pushUpsGoal', pushUps, { min: 1, step: 1 })

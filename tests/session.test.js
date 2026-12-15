@@ -76,8 +76,15 @@ for (const { email, displayName, accountId } of [
         { id: 'steps-1', title: 'Steps', kind: 'steps', steps: 3000, at: Date.now() },
         { id: 'steps-2', title: 'Steps', kind: 'steps', steps: 1250, at: Date.now() },
       ];
+      const exercises = [
+        { id: 'push', title: 'Push-ups', kind: 'training', mode: 'Quick set', sets: 1, reps: 10, at: Date.now() },
+        { id: 'squat', title: 'Squats', kind: 'training', mode: 'Gym', sets: 2, reps: 12, at: Date.now() },
+      ];
+      const priorGoals = { minutes: 210, calories: 1900, protein: 80, water: 3 };
       let deliverEntries;
+      let deliverGoals;
       const stepWrites = [];
+      const goalWrites = [];
       const collections = {
         personalGoals: [{ id: 'goal-1', title: 'Finish operating systems', progress: 40, nextStep: 'Review paging', deadline: today }],
         habits: [{ id: 'habit-1', title: 'Read for ten minutes', versions: [{ from: today, source: 'manual', target: 1, days: everyDay }] }],
@@ -94,13 +101,18 @@ for (const { email, displayName, accountId } of [
         forAccount(uid) {
           browserCalls.push(uid);
           return {
-            watchEntries(_a, _b, cb) { deliverEntries = cb; cb(steps, { fromCache: false }); return () => {}; },
+            watchEntries(_a, _b, cb) { deliverEntries = cb; cb([...steps, ...exercises], { fromCache: false }); return () => {}; },
             async put(type, entry) {
               assert.equal(type, 'entries');
               stepWrites.push(entry);
-              deliverEntries([...steps, entry], { fromCache: false });
+              deliverEntries([...steps, ...exercises, entry], { fromCache: false });
             },
-            watch(type, cb) { cb(collections[type] ?? []); return () => {}; }, watchValue() { return () => {}; },
+            watch(type, cb) { cb(collections[type] ?? []); return () => {}; },
+            watchValue(key, cb) {
+              if (key === 'goals') { deliverGoals = cb; cb(priorGoals); }
+              return () => {};
+            },
+            async goals(value) { goalWrites.push(value); deliverGoals(value); },
           };
         },
       };
@@ -141,6 +153,9 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /Read for ten minutes[\s\S]*scheduled day in a row/);
       assert.match(root.innerHTML, /data-action="entry:steps"/);
       assert.match(root.innerHTML, /4,250/);
+      assert.match(root.innerHTML, /Push-ups<\/div><div class="metric-value">10 <em>reps<\/em>/);
+      assert.match(root.innerHTML, /Squats<\/div><div class="metric-value">24 <em>reps<\/em>/);
+      assert.doesNotMatch(root.innerHTML, /Training<\/div><div class="metric-value">/);
       const goTo = (page) => dashboardClick({ target: { closest: () => ({ dataset: { action: 'page:' + page } }) } });
       goTo('history');
       assert.match(root.innerHTML, /4,250 total steps/);
@@ -167,6 +182,27 @@ for (const { email, displayName, accountId } of [
         [6300, 6000, 0].map((count) => [stepTotalId(dateKey()), count]));
       goTo('goals');
       assert.match(root.innerHTML, /Your goals[\s\S]*Review paging[\s\S]*Mark complete/);
+      goTo('settings');
+      assert.match(root.innerHTML, /1,900 kcal[\s\S]*10,000 steps · 10 push-ups · 10 squats/);
+      dashboardClick({ target: { closest: () => ({ dataset: { action: 'goals' } }) } });
+      for (const [name, value] of [['steps', 10000], ['pushUps', 10], ['squats', 10]]) {
+        assert.ok(editor.innerHTML.includes('name="' + name + '" type="number" value="' + value + '"'));
+      }
+      const updatedGoals = { ...priorGoals, steps: 12500, pushUps: 25, squats: 30 };
+      const OldFormData = globalThis.FormData;
+      try {
+        globalThis.FormData = class { get(key) { return String(updatedGoals[key]); } };
+        submitEditor({ preventDefault() {}, target: {} });
+        await new Promise(setImmediate);
+      } finally {
+        globalThis.FormData = OldFormData;
+      }
+      assert.deepEqual(goalWrites, [updatedGoals]);
+      assert.match(root.innerHTML, /12,500 steps · 25 push-ups · 30 squats/);
+      goTo('today');
+      assert.match(root.innerHTML, /10 <em>reps<\/em><\/div><div class="metric-sub">Goal 25/);
+      assert.match(root.innerHTML, /24 <em>reps<\/em><\/div><div class="metric-sub">Goal 30/);
+      assert.match(root.innerHTML, /Goal 12,500/);
       assert.deepEqual(browserCalls, ['signOut', email.toLowerCase(), accountId]);
       await onSession(null);
       assert.equal(root.innerHTML, '');

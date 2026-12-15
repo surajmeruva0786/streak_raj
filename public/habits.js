@@ -1,4 +1,4 @@
-import { stepTotalId } from './model.js';
+import { addExerciseReps, stepTotalId } from './model.js';
 
 const indiaDate = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -67,12 +67,7 @@ export function indexHabitEntries(entries) {
     }
     if (entry.kind === 'training') {
       if (entry.mode === 'Gym') progress.gym = 1;
-      if (entry.mode !== 'Run' && Number.isSafeInteger(entry.sets) && entry.sets > 0
-          && Number.isSafeInteger(entry.reps) && entry.reps > 0) {
-        const exercise = String(entry.title ?? '').trim().toLowerCase();
-        if (/^push[\s-]*ups?$/.test(exercise)) progress.pushUps += entry.sets * entry.reps;
-        if (/^squats?$/.test(exercise)) progress.squats += entry.sets * entry.reps;
-      }
+      addExerciseReps(progress, entry);
     }
     days.set(day, progress);
   }

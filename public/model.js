@@ -1,4 +1,7 @@
-export const targets = { minutes: 240, calories: 1800, protein: 70, water: 4 };
+export const targets = {
+  minutes: 240, calories: 1800, protein: 70, water: 4,
+  steps: 10000, pushUps: 10, squats: 10,
+};
 export const quickSets = {
   push: { title: 'Push-ups', reps: 10 },
   squat: { title: 'Squats', reps: 10 },
@@ -68,11 +71,22 @@ export function entriesForDay(entries, day) {
   return [...daily.filter((entry) => entry.kind !== 'steps'), total];
 }
 
+export function addExerciseReps(total, entry) {
+  if (entry.mode === 'Run' || !Number.isSafeInteger(entry.sets) || entry.sets <= 0
+      || !Number.isSafeInteger(entry.reps) || entry.reps <= 0) return;
+  const exercise = String(entry.title ?? '').trim().toLowerCase();
+  if (/^push[\s-]*ups?$/.test(exercise)) total.pushUps += entry.sets * entry.reps;
+  if (/^squats?$/.test(exercise)) total.squats += entry.sets * entry.reps;
+}
+
 export function totals(entries) {
   return entries.reduce((sum, entry) => {
     if (entry.kind === 'steps') sum.steps += entry.steps;
     if (entry.kind === 'study') sum.seconds += entry.seconds;
-    if (entry.kind === 'training') sum.sets += entry.mode === 'Run' ? 0 : entry.sets;
+    if (entry.kind === 'training') {
+      sum.sets += entry.mode === 'Run' ? 0 : entry.sets;
+      addExerciseReps(sum, entry);
+    }
     if (entry.kind === 'food') {
       if (entryType(entry) === 'water') sum.water += entry.litres;
       else {
@@ -81,7 +95,7 @@ export function totals(entries) {
       }
     }
     return sum;
-  }, { seconds: 0, sets: 0, calories: 0, protein: 0, water: 0, steps: 0 });
+  }, { seconds: 0, sets: 0, calories: 0, protein: 0, water: 0, steps: 0, pushUps: 0, squats: 0 });
 }
 
 export function blank() {
