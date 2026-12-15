@@ -450,6 +450,9 @@ function streakCard(habit, context, stats, state, compact = false) {
   if (state.source === 'nutrition' && state.status === 'due' && state.foodLogged && !state.caloriesMet) {
     encouragement = 'Today’s calories are over the allowed limit. Your next scheduled day is a fresh start.';
   }
+  if (state.source === 'movement' && state.status === 'due') {
+    encouragement = 'Check your progress below and pick one target to work on next.';
+  }
   if (state.source === 'steps' && state.status === 'due') {
     encouragement = 'Update today’s step total to see how close you are to your target.';
   }
@@ -502,6 +505,9 @@ function habitProgress(state) {
   if (state.source === 'manual') return state.status === 'done' ? 'Done' : 'Ready to check in';
   if (linkedLoading) return 'Loading linked logs…';
   if (state.source === 'study') return duration(Math.floor(state.amount)) + ' / ' + duration(state.target);
+  if (state.source === 'movement') return [
+    ['steps', 'steps'], ['pushUps', 'push-ups'], ['squats', 'squats'],
+  ].map(([key, label]) => number(state.movement[key]) + ' / ' + number(state.target[key]) + ' ' + label).join(' · ');
   if (state.source === 'steps') return number(state.amount) + ' / ' + number(state.target) + ' steps';
   if (state.source === 'water') return litres(state.amount) + ' / ' + litres(state.target) + ' L';
   if (state.source === 'nutrition') return state.foodLogged
@@ -937,6 +943,9 @@ function habitForm(habit) {
   const sourceLabel = schedule ? sources[schedule.source] ?? sources.nutrition : sources.manual;
   const calories = schedule?.source === 'calories' ? schedule.target : schedule?.target?.calories ?? data.goals.calories;
   const protein = schedule?.source === 'protein' ? schedule.target : schedule?.target?.protein ?? data.goals.protein;
+  const movementSteps = schedule?.source === 'steps' ? schedule.target : schedule?.target?.steps;
+  const pushUps = schedule?.target?.pushUps ?? quickSets.push.reps;
+  const squats = schedule?.target?.squats ?? quickSets.squat.reps;
   const checked = schedule?.days ?? everyDay;
   const options = [...everyDay.slice(1), 0].map((day) =>
     '<label><input type="checkbox" name="habitDay" value="' + day + '"' + (checked.includes(day) ? ' checked' : '')
@@ -948,6 +957,11 @@ function habitForm(habit) {
     + '<div data-goal="water">' + numeric('Litres of water', 'waterGoal', schedule?.source === 'water' ? schedule.target : data.goals.water, { min: 0.001, step: 0.001 }) + '</div>'
     + '<div data-goal="steps">' + numeric('Daily step target', 'stepsGoal',
       schedule?.source === 'steps' ? schedule.target : '', { min: 1, step: 1 }) + '</div>'
+    + '<div data-goal="movement"><div class="field-pair">'
+    + numeric('Daily steps', 'movementStepsGoal', movementSteps, { min: 1, step: 1 })
+    + numeric('Daily push-ups', 'pushUpsGoal', pushUps, { min: 1, step: 1 })
+    + numeric('Daily squats', 'squatsGoal', squats, { min: 1, step: 1 }) + '</div>'
+    + '<p class="empty">All three targets must be met. Quick logs and exercises named Push-ups or Squats count.</p></div>'
     + '<div data-goal="nutrition"><div class="field-pair">'
     + numeric('Calorie target (kcal)', 'caloriesGoal', calories, { min: 1 })
     + numeric('Protein target (g)', 'proteinGoal', protein, { min: 0.1 }) + '</div>'
@@ -958,14 +972,24 @@ function habitForm(habit) {
     const days = values.getAll('habitDay').map(Number).sort((a, b) => a - b);
     if (!days.length) throw new Error('Choose at least one scheduled day.');
     const source = Object.keys(sources).find((key) => sources[key] === values.get('source'));
-    const target = source === 'nutrition'
-      ? { calories: Number(values.get('caloriesGoal')), protein: Number(values.get('proteinGoal')) }
-      : Number(values.get(source + 'Goal') ?? 1);
-    const targets = source === 'nutrition' ? Object.values(target) : [target];
+    let target = Number(values.get(source + 'Goal') ?? 1);
+    if (source === 'nutrition') {
+      target = { calories: Number(values.get('caloriesGoal')), protein: Number(values.get('proteinGoal')) };
+    }
+    if (source === 'movement') {
+      target = {
+        steps: Number(values.get('movementStepsGoal')),
+        pushUps: Number(values.get('pushUpsGoal')),
+        squats: Number(values.get('squatsGoal')),
+      };
+    }
+    const targets = typeof target === 'object' ? Object.values(target) : [target];
     if (targets.some((amount) => !Number.isFinite(amount) || amount <= 0)) {
       throw new Error('Enter targets greater than zero.');
     }
-    if (source === 'steps' && !Number.isSafeInteger(target)) throw new Error('Enter a whole-number step target.');
+    if (['steps', 'movement'].includes(source) && !targets.every(Number.isSafeInteger)) {
+      throw new Error('Enter whole numbers for your activity targets.');
+    }
     const latest = habit && data.habits.find((item) => item.id === habit.id);
     if (habit && (!latest || latest.archivedOn || latest.deleting)) throw new Error('This habit is no longer editable.');
     const next = updateHabit(latest, latest?.id || uid(), getText(values, 'title'), { days, source, target }, habitDay());

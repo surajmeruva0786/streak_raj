@@ -87,3 +87,34 @@ test('step habits use the replacement total and fall back to old entries when ne
   assert.equal(outcome(walking, []), 'missed');
   assert.equal(outcome(walking, [{ ...update, id: stepTotalId(nextDay), at: dayStart(nextDay), steps: 12000 }]), 'missed');
 });
+
+test('the combined activity habit needs the step total and both exercise totals on the same day', () => {
+  assert.equal(sources.movement, 'Steps + push-ups + squats');
+  const movement = habit('movement', { steps: 10000, pushUps: 20, squats: 30 });
+  const steps = { id: stepTotalId(day), kind: 'steps', at: dayStart(day), steps: 10000 };
+  const quickPush = { id: 'quick', kind: 'training', title: 'Push-ups', mode: 'Quick set', at: dayStart(day), sets: 1, reps: 10 };
+  const pushUps = { ...quickPush, id: 'push', title: 'push ups', mode: 'Calisthenics', sets: 2, reps: 5 };
+  const squats = { ...quickPush, id: 'squats', title: 'Squat', mode: 'Gym', sets: 3, reps: 10 };
+  const entries = [steps, quickPush, pushUps, squats];
+  assert.equal(outcome(movement, entries), 'done');
+  assert.equal(outcome(movement, [steps, quickPush, squats], day), 'due');
+  assert.equal(outcome(movement, [steps, quickPush, pushUps, { ...squats, at: dayStart(nextDay) }]), 'missed');
+  assert.equal(outcome(movement, [steps, quickPush, pushUps, { ...squats, title: 'Bench press' }]), 'missed');
+  assert.equal(outcome(movement, [steps, quickPush, pushUps, { ...squats, mode: 'Run' }]), 'missed');
+  assert.equal(outcome(movement, [steps, quickPush, pushUps, { ...squats, reps: 0, hold: 30 }]), 'missed');
+  assert.equal(outcome(movement, [{ ...steps, steps: 9999 }, quickPush, pushUps, squats]), 'missed');
+  assert.deepEqual(habitState(movement, day, day, checks, indexHabitEntries(entries)).movement,
+    { steps: 10000, pushUps: 20, squats: 30 });
+});
+
+test('editing one activity target starts a new version while saving the same targets preserves history', () => {
+  const target = { steps: 10000, pushUps: 20, squats: 30 };
+  const movement = habit('movement', target);
+  const settings = { source: 'movement', target: { squats: 30, ...target }, days: everyDay };
+  const unchanged = updateHabit(movement, movement.id, 'Daily movement', settings, day);
+  assert.deepEqual(unchanged.versions, movement.versions);
+  const changed = updateHabit(movement, movement.id, 'Daily movement', { ...settings, target: { ...target, squats: 40 } }, day);
+  assert.deepEqual(changed.versions[0].target, target);
+  assert.equal(changed.versions[1].from, nextDay);
+  assert.equal(changed.versions[1].target.squats, 40);
+});

@@ -10,6 +10,7 @@ export const sources = {
   study: 'Study time',
   water: 'Water intake',
   steps: 'Steps logged',
+  movement: 'Steps + push-ups + squats',
   nutrition: 'Nutrition (calories + protein)',
   gym: 'Gym log',
 };
@@ -47,7 +48,9 @@ export function indexHabitEntries(entries) {
   for (const entry of entries) {
     if (entry.id.startsWith('demo-')) continue;
     const day = habitDay(entry.at);
-    const progress = days.get(day) ?? { study: 0, water: 0, gym: 0, calories: 0, protein: 0, foodLogged: false, steps: 0 };
+    const progress = days.get(day) ?? {
+      study: 0, water: 0, gym: 0, calories: 0, protein: 0, foodLogged: false, steps: 0, pushUps: 0, squats: 0,
+    };
     if (entry.kind === 'study') progress.study += entry.seconds / 60;
     if (entry.kind === 'steps') {
       if (entry.id === stepTotalId(day)) progress.stepTotal = entry.steps;
@@ -62,7 +65,15 @@ export function indexHabitEntries(entries) {
         progress.foodLogged ||= Number.isFinite(entry.calories) || Number.isFinite(entry.protein);
       }
     }
-    if (entry.kind === 'training' && entry.mode === 'Gym') progress.gym = 1;
+    if (entry.kind === 'training') {
+      if (entry.mode === 'Gym') progress.gym = 1;
+      if (entry.mode !== 'Run' && Number.isSafeInteger(entry.sets) && entry.sets > 0
+          && Number.isSafeInteger(entry.reps) && entry.reps > 0) {
+        const exercise = String(entry.title ?? '').trim().toLowerCase();
+        if (/^push[\s-]*ups?$/.test(exercise)) progress.pushUps += entry.sets * entry.reps;
+        if (/^squats?$/.test(exercise)) progress.squats += entry.sets * entry.reps;
+      }
+    }
     days.set(day, progress);
   }
   for (const progress of days.values()) progress.steps = progress.stepTotal ?? progress.steps;
@@ -88,8 +99,12 @@ export function habitState(habit, day, today, checks, activity) {
   if (source === 'calories') qualifies = caloriesMet;
   if (source === 'protein') qualifies = proteinMet;
   if (source === 'nutrition') qualifies = caloriesMet && proteinMet;
+  const movement = source === 'movement'
+    ? { steps: progress?.steps ?? 0, pushUps: progress?.pushUps ?? 0, squats: progress?.squats ?? 0 }
+    : undefined;
+  if (movement) qualifies = Object.keys(movement).every((key) => movement[key] >= target[key]);
   const status = day > today ? 'future' : qualifies ? 'done' : day === today ? 'due' : 'missed';
-  return { status, source, target, amount, foodLogged, calories, protein, caloriesMet, proteinMet };
+  return { status, source, target, amount, foodLogged, calories, protein, caloriesMet, proteinMet, movement };
 }
 
 export function habitStats(habit, today, checks, activity) {
@@ -113,8 +128,9 @@ export function updateHabit(habit, id, title, settings, today) {
   if (!habit) return { id, title, versions: [{ ...settings, from: today }] };
   const current = scheduleOn(habit, today);
   const versions = habit.versions.filter((version) => version.from <= today);
-  const sameTarget = current.source === 'nutrition' && settings.source === 'nutrition'
-    ? current.target.calories === settings.target.calories && current.target.protein === settings.target.protein
+  const sameTarget = typeof current.target === 'object' && typeof settings.target === 'object'
+    ? Object.keys(current.target).length === Object.keys(settings.target).length
+      && Object.entries(settings.target).every(([key, value]) => current.target[key] === value)
     : current.target === settings.target;
   if (current.source !== settings.source || !sameTarget || current.days.join(',') !== settings.days.join(',')) {
     versions.push({ ...settings, from: moveHabitDay(today, 1) });
