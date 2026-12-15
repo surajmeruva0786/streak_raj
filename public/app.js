@@ -447,7 +447,10 @@ function streakCard(habit, context, stats, state, compact = false) {
     }
     if (state.status === 'due') encouragement = 'Today’s calories are over the allowed limit. Your next scheduled day is a fresh start.';
   }
-  if (state.source === 'protein' && state.status === 'due') {
+  if (state.source === 'nutrition' && state.status === 'due' && state.foodLogged && !state.caloriesMet) {
+    encouragement = 'Today’s calories are over the allowed limit. Your next scheduled day is a fresh start.';
+  }
+  if ((state.source === 'protein' || (state.source === 'nutrition' && (!state.foodLogged || state.caloriesMet))) && state.status === 'due') {
     encouragement = 'Log your meals to see how close you are to your protein target.';
   }
   return '<div class="streak-card' + (stats.current ? ' lit' : '') + '"><div class="streak-heading">'
@@ -497,6 +500,9 @@ function habitProgress(state) {
   if (linkedLoading) return 'Loading linked logs…';
   if (state.source === 'study') return duration(Math.floor(state.amount)) + ' / ' + duration(state.target);
   if (state.source === 'water') return litres(state.amount) + ' / ' + litres(state.target) + ' L';
+  if (state.source === 'nutrition') return state.foodLogged
+    ? number(state.calories) + ' / ' + number(state.target.calories + calorieAllowance) + ' kcal limit · '
+      + number(state.protein) + ' / ' + number(state.target.protein) + ' g protein goal' : 'Log a meal to track calories and protein';
   if (state.source === 'calories') return state.foodLogged
     ? number(state.amount) + ' kcal · Limit ' + number(state.target + calorieAllowance) + ' kcal' : 'Log a meal to track calories';
   if (state.source === 'protein') return state.foodLogged
@@ -506,7 +512,7 @@ function habitProgress(state) {
 
 function habitToggle(habit, onDay, state) {
   if (state.source !== 'manual') return state.status === 'done' && !linkedLoading
-    ? '<span class="habit-done">' + icon('check', 16) + (state.source === 'calories' ? ' On track' : ' Done') + '</span>' : '';
+    ? '<span class="habit-done">' + icon('check', 16) + (['calories', 'nutrition'].includes(state.source) ? ' On track' : ' Done') + '</span>' : '';
   const done = state.status === 'done';
   return action(done ? 'Undo' : 'Done', 'habit-check:' + habit.id + ':' + onDay,
     done ? null : 'check', done ? 'text-button' : 'button primary',
@@ -593,7 +599,7 @@ function habitsPage() {
       + '</strong><small>' + escape(note) + '</small></button></li>';
   }).join('') + '</ul>', create) + panel(escape(habit.title),
     habit.deleting ? '<p class="empty">Finish deleting this habit and its check-ins.</p>' + deleteButton
-      : '<div class="habit-details"><p>' + sources[schedule.source] + ' · '
+      : '<div class="habit-details"><p>' + (sources[schedule.source] ?? (schedule.source === 'calories' ? 'Calories logged' : 'Protein logged')) + ' · '
     + (schedule.days.length === 7 ? 'Daily' : schedule.days.map((day) => weekdays[day]).join(', '))
     + (pending ? ' · Changes start tomorrow' : '') + '</p>'
     + (!loading && !habit.archivedOn ? streakCard(habit, context, stats, state) : '')
@@ -913,28 +919,35 @@ function goalForm() {
 function habitForm(habit) {
   if (habitSyncError || habitsWaiting()) return notify(habitSyncError || 'Wait for habits to sync.');
   const schedule = habit?.versions.at(-1);
+  const sourceLabel = schedule ? sources[schedule.source] ?? sources.nutrition : sources.manual;
+  const calories = schedule?.source === 'calories' ? schedule.target : schedule?.target?.calories ?? data.goals.calories;
+  const protein = schedule?.source === 'protein' ? schedule.target : schedule?.target?.protein ?? data.goals.protein;
   const checked = schedule?.days ?? everyDay;
   const options = [...everyDay.slice(1), 0].map((day) =>
     '<label><input type="checkbox" name="habitDay" value="' + day + '"' + (checked.includes(day) ? ' checked' : '')
     + '><span>' + weekdays[day] + '</span></label>').join('');
   openForm(habit ? 'Edit habit' : 'New habit', field('Habit name', 'title', habit?.title, { required: true, placeholder: 'Practise Japanese' })
     + '<fieldset class="habit-weekdays"><legend>Scheduled days</legend>' + options + '</fieldset>'
-    + select('How it counts', 'source', Object.values(sources), sources[schedule?.source || 'manual'])
+    + select('How it counts', 'source', Object.values(sources), sourceLabel)
     + '<div data-goal="study">' + numeric('Study minutes', 'studyGoal', schedule?.source === 'study' ? schedule.target : 120, { min: 1, step: 1 }) + '</div>'
     + '<div data-goal="water">' + numeric('Litres of water', 'waterGoal', schedule?.source === 'water' ? schedule.target : data.goals.water, { min: 0.001, step: 0.001 }) + '</div>'
-    + '<div data-goal="calories">' + numeric('Calorie target (kcal)', 'caloriesGoal',
-      schedule?.source === 'calories' ? schedule.target : data.goals.calories, { min: 1 })
-    + '<p class="empty">Up to ' + calorieAllowance + ' kcal over the target still counts.</p></div>'
-    + '<div data-goal="protein">' + numeric('Protein target (g)', 'proteinGoal',
-      schedule?.source === 'protein' ? schedule.target : data.goals.protein, { min: 0.1 })
-    + '<p class="empty">Less than ' + proteinShortfall + ' g below the target still counts. Going over still counts.</p></div>'
+    + '<div data-goal="nutrition"><div class="field-pair">'
+    + numeric('Calorie target (kcal)', 'caloriesGoal', calories, { min: 1 })
+    + numeric('Protein target (g)', 'proteinGoal', protein, { min: 0.1 }) + '</div>'
+    + '<p class="empty">Both must count. Up to ' + calorieAllowance + ' kcal over is allowed. Protein must be less than '
+    + proteinShortfall + ' g below target, with no upper limit.</p></div>'
     + (habit ? '<p class="empty">Schedule and target changes take effect tomorrow in India.</p>' : ''),
   async (values) => {
     const days = values.getAll('habitDay').map(Number).sort((a, b) => a - b);
     if (!days.length) throw new Error('Choose at least one scheduled day.');
     const source = Object.keys(sources).find((key) => sources[key] === values.get('source'));
-    const target = values.has(source + 'Goal') ? Number(values.get(source + 'Goal')) : 1;
-    if (!Number.isFinite(target) || target <= 0) throw new Error('Enter a target greater than zero.');
+    const target = source === 'nutrition'
+      ? { calories: Number(values.get('caloriesGoal')), protein: Number(values.get('proteinGoal')) }
+      : Number(values.get(source + 'Goal') ?? 1);
+    const targets = source === 'nutrition' ? Object.values(target) : [target];
+    if (targets.some((amount) => !Number.isFinite(amount) || amount <= 0)) {
+      throw new Error('Enter targets greater than zero.');
+    }
     const latest = habit && data.habits.find((item) => item.id === habit.id);
     if (habit && (!latest || latest.archivedOn || latest.deleting)) throw new Error('This habit is no longer editable.');
     const next = updateHabit(latest, latest?.id || uid(), getText(values, 'title'), { days, source, target }, habitDay());
@@ -948,7 +961,7 @@ function habitForm(habit) {
   const setFields = () => {
     for (const group of form.querySelectorAll('[data-goal]')) {
       group.hidden = sources[group.dataset.goal] !== form.elements.source.value;
-      group.querySelector('input').disabled = group.hidden;
+      for (const input of group.querySelectorAll('input')) input.disabled = group.hidden;
     }
   };
   form.elements.source.addEventListener('change', setFields);

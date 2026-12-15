@@ -7,8 +7,7 @@ export const sources = {
   manual: 'Manual check-in',
   study: 'Study time',
   water: 'Water intake',
-  calories: 'Calories logged',
-  protein: 'Protein logged',
+  nutrition: 'Nutrition (calories + protein)',
   gym: 'Gym log',
 };
 
@@ -71,11 +70,18 @@ export function habitState(habit, day, today, checks, activity) {
   const progress = activity.get(day);
   const amount = source === 'manual' ? Number(checks.has(checkId(habit, day))) : progress?.[source] ?? 0;
   const foodLogged = progress?.foodLogged === true;
+  const calories = progress?.calories ?? 0;
+  const protein = progress?.protein ?? 0;
+  const calorieTarget = source === 'nutrition' ? target.calories : target;
+  const proteinTarget = source === 'nutrition' ? target.protein : target;
+  const caloriesMet = foodLogged && calories <= calorieTarget + calorieAllowance + 1e-9;
+  const proteinMet = foodLogged && protein - (proteinTarget - proteinShortfall) > 1e-9;
   let qualifies = amount + 1e-9 >= target;
-  if (source === 'calories') qualifies = foodLogged && amount <= target + calorieAllowance + 1e-9;
-  if (source === 'protein') qualifies = foodLogged && amount - (target - proteinShortfall) > 1e-9;
+  if (source === 'calories') qualifies = caloriesMet;
+  if (source === 'protein') qualifies = proteinMet;
+  if (source === 'nutrition') qualifies = caloriesMet && proteinMet;
   const status = day > today ? 'future' : qualifies ? 'done' : day === today ? 'due' : 'missed';
-  return { status, source, target, amount, foodLogged };
+  return { status, source, target, amount, foodLogged, calories, protein, caloriesMet, proteinMet };
 }
 
 export function habitStats(habit, today, checks, activity) {
@@ -99,8 +105,10 @@ export function updateHabit(habit, id, title, settings, today) {
   if (!habit) return { id, title, versions: [{ ...settings, from: today }] };
   const current = scheduleOn(habit, today);
   const versions = habit.versions.filter((version) => version.from <= today);
-  if (current.source !== settings.source || current.target !== settings.target
-      || current.days.join(',') !== settings.days.join(',')) {
+  const sameTarget = current.source === 'nutrition' && settings.source === 'nutrition'
+    ? current.target.calories === settings.target.calories && current.target.protein === settings.target.protein
+    : current.target === settings.target;
+  if (current.source !== settings.source || !sameTarget || current.days.join(',') !== settings.days.join(',')) {
     versions.push({ ...settings, from: moveHabitDay(today, 1) });
   }
   return { ...habit, title, versions };

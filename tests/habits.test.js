@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dayStart, everyDay, habitState, habitStats, indexHabitEntries } from '../public/habits.js';
+import { dayStart, everyDay, habitState, habitStats, indexHabitEntries, sources, updateHabit } from '../public/habits.js';
 
 const day = '2026-12-15';
 const nextDay = '2026-12-16';
@@ -43,4 +43,30 @@ test('changing a food total recalculates the calorie streak', () => {
   assert.equal(habitStats(calories, nextDay, checks, indexHabitEntries(entries)).current, 2);
   entries[0] = meal('1', 1951, 70);
   assert.equal(habitStats(calories, nextDay, checks, indexHabitEntries(entries)).current, 1);
+});
+
+test('Nutrition is one choice and both daily totals must pass their original thresholds', () => {
+  assert.ok(sources.nutrition);
+  assert.equal(sources.calories, undefined);
+  assert.equal(sources.protein, undefined);
+  const nutrition = habit('nutrition', { calories: 1800, protein: 70 });
+  assert.equal(outcome(nutrition, [meal('1', 1200, 35), meal('2', 750, 10)]), 'done');
+  assert.equal(outcome(nutrition, [meal('1', 1950, 40)]), 'missed');
+  assert.equal(outcome(nutrition, [meal('1', 1951, 90)]), 'missed');
+  assert.equal(outcome(nutrition, [meal('1', 1100, 41)]), 'done');
+  assert.equal(outcome(nutrition, [{ ...meal('water', 0, 0), litres: 2 }]), 'missed');
+});
+
+test('switching a legacy habit to Nutrition preserves past results and starts both targets tomorrow', () => {
+  const legacy = habit('calories', 1800);
+  const settings = { source: 'nutrition', target: { calories: 1800, protein: 70 }, days: everyDay };
+  const combined = updateHabit(legacy, legacy.id, 'Nutrition', settings, day);
+  const entries = indexHabitEntries([meal('1', 1800, 10), meal('2', 1800, 10, nextDay)]);
+  assert.equal(habitState(combined, day, nextDay, checks, entries).status, 'done');
+  assert.equal(habitState(combined, nextDay, nextDay, checks, entries).status, 'due');
+  const same = updateHabit(combined, combined.id, 'Nutrition', { ...settings, target: { ...settings.target } }, nextDay);
+  assert.deepEqual(same.versions, combined.versions);
+  const changed = updateHabit(combined, combined.id, 'Nutrition', { ...settings, target: { calories: 1800, protein: 80 } }, nextDay);
+  assert.equal(changed.versions.at(-1).target.protein, 80);
+  assert.equal(changed.versions.at(-1).from, '2026-12-17');
 });
