@@ -6,12 +6,6 @@ export function normalizeGoogleEmail(value) {
   return email;
 }
 
-export function validateDisplayName(value) {
-  const name = typeof value === 'string' ? value.trim() : '';
-  if (!name || name.length > 48) throw new Error('Enter a display name of up to 48 characters.');
-  return name;
-}
-
 export function verifiedGoogleEmail(provider, claims) {
   if (provider !== 'google.com' || claims.email_verified !== true) return null;
   try { return normalizeGoogleEmail(claims.email); }

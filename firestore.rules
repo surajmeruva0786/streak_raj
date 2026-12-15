@@ -14,7 +14,9 @@ service cloud.firestore {
 
     function ownsAccount(uid) {
       return signedInWithGoogle()
-        && get(/databases/$(database)/documents/googleAccess/$(googleEmail())).data.accountId == uid;
+        && !(uid in ['streakraj-initial-raj', 'streakraj-initial-raji'])
+        && (uid == 'google-' + request.auth.uid
+          || get(/databases/$(database)/documents/googleAccess/$(googleEmail())).data.accountId == uid);
     }
 
     function recordPath(uid, collection, id) {

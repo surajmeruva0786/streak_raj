@@ -14,7 +14,7 @@ const signInErrors = {
   'auth/network-request-failed': 'Could not reach Firebase. Check your connection and try again.',
   'auth/operation-not-allowed': 'Enable Google sign-in in Firebase Authentication and try again.',
   'auth/unauthorized-domain': 'Add this site’s domain to Firebase Authentication’s authorized domains.',
-  'auth/account-exists-with-different-credential': 'This email uses a different sign-in method in Firebase. Ask the admin for help.',
+  'auth/account-exists-with-different-credential': 'This email uses a different sign-in method in Firebase. Contact the site owner for help.',
 };
 let dashboardUid;
 let sessionVersion = 0;
@@ -67,21 +67,22 @@ else {
         const { signInProvider, claims } = await user.getIdTokenResult();
         if (version !== sessionVersion) return;
         const email = verifiedGoogleEmail(signInProvider, claims);
-        const grant = email && await connection.getAccess(email);
-        if (version !== sessionVersion) return;
-        if (!grant) {
-          notice = email ? 'Ask RAJ to approve this Google email, then try again.' : 'Sign in with an approved Google account.';
+        if (!email) {
+          notice = 'Sign in with a verified Google account.';
           await connection.signOut();
           return;
         }
+        const linked = await connection.getLinkedAccount(email);
+        if (version !== sessionVersion) return;
+        const account = linked ?? { accountId: 'google-' + user.uid, displayName: user.displayName || email.split('@')[0] };
         if (dashboardUid) {
-          if (session.accountId !== grant.accountId || session.email !== email
-              || session.displayName !== grant.displayName || session.admin !== (grant.admin === true)) clearDashboard();
+          if (session.accountId !== account.accountId || session.email !== email
+              || session.displayName !== account.displayName) clearDashboard();
           return;
         }
         dashboardUid = user.uid;
-        setSession(connection, email, grant);
-        document.title = 'StreakRaj · ' + grant.displayName;
+        setSession(connection, email, account);
+        document.title = 'StreakRaj · ' + account.displayName;
         root.replaceChildren();
         root.classList.remove('profile-home');
         theme?.setAttribute('content', '#f7f6fa');

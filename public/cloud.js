@@ -1,4 +1,5 @@
 const sdk = 'https://www.gstatic.com/firebasejs/13.4.0/';
+const retiredAccounts = new Set(['streakraj-initial-raj', 'streakraj-initial-raji']);
 
 export async function connect(config) {
   const [app, auth, firestore] = await Promise.all([
@@ -24,19 +25,10 @@ export async function connect(config) {
     },
     signIn: () => auth.signInWithPopup(session, google),
     signOut: () => auth.signOut(session),
-    async getAccess(email) {
+    async getLinkedAccount(email) {
       const snapshot = await firestore.getDocFromServer(firestore.doc(db, 'googleAccess', email));
-      return snapshot.data();
-    },
-    async createAccount(email, displayName) {
-      const token = await session.currentUser.getIdToken();
-      const result = await fetch('/api/create-user', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, displayName }),
-      });
-      const data = await result.json().catch(() => ({}));
-      if (!result.ok) throw new Error(data.error || 'Account creation is unavailable.');
+      const link = snapshot.data();
+      if (link && !retiredAccounts.has(link.accountId)) return link;
     },
     async reconnect() {
       await firestore.disableNetwork(db);

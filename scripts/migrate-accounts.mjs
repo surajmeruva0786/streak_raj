@@ -3,7 +3,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { firebaseAdmin } from './firebase-admin.mjs';
 import { buildMigration, recordCollections } from './migration-plan.mjs';
-import { initialAccounts, migrationAccountIds } from './provision-account.mjs';
+
+const archivedAccountIds = {
+  raj: 'streakraj-initial-raj',
+  raji: 'streakraj-initial-raji',
+};
 
 async function migrate() {
   const { values: options } = parseArgs({ options: {
@@ -51,15 +55,13 @@ async function migrate() {
   if (!review || typeof review !== 'object' || Array.isArray(review)) throw new Error('The review file needs a review object.');
   const plan = buildMigration(sources, review, options['review-raj']);
   const unresolved = Object.values(plan.review).filter(({ owner }) => !owner).length;
-  const counts = Object.fromEntries(initialAccounts.map(({ username }) =>
+  const counts = Object.fromEntries(Object.keys(archivedAccountIds).map((username) =>
     [username, plan.records.filter(({ owner }) => owner === username).length]));
   if (!options.apply) {
     console.log(JSON.stringify({ counts, unresolved, review: plan.review, keptInLegacy: plan.keptInLegacy }, null, 2));
     return;
   }
   if (unresolved) throw new Error('Review all ' + unresolved + ' records with uncertain ownership before applying.');
-
-  const accountIds = await migrationAccountIds(db);
 
   await writeFile(options.backup, JSON.stringify({ workspace, sources, browserBackups, review: plan.review }, null, 2), {
     flag: 'wx', mode: 0o600,
@@ -81,7 +83,7 @@ async function migrate() {
   let copied = 0;
   for (let offset = 0; offset < plan.records.length; offset += 100) {
     const batch = plan.records.slice(offset, offset + 100);
-    const refs = batch.map(({ owner, collection, id }) => db.doc('accounts/' + accountIds[owner] + '/' + collection + '/' + id));
+    const refs = batch.map(({ owner, collection, id }) => db.doc('accounts/' + archivedAccountIds[owner] + '/' + collection + '/' + id));
     copied += await db.runTransaction(async (transaction) => {
       if ((await transaction.get(run)).data()?.finishedAt) return 0;
       const existing = await transaction.getAll(...refs);

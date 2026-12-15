@@ -1,5 +1,4 @@
 import { icon } from './icons.js';
-import { normalizeGoogleEmail, validateDisplayName } from './accounts.js';
 import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
 import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays } from './habits.js';
 import { session } from './session.js';
@@ -14,7 +13,6 @@ const pages = [
   ['today', 'Today'], ['habits', 'Habits'], ['study', 'Study'], ['training', 'Training'],
   ['food', 'Nutrition'], ['tasks', 'Tasks'], ['history', 'History'],
 ];
-if (account.admin) pages.push(['admin', 'Admin']);
 const foods = {
   'Protein oats · 100 g': [350, 26],
   'Plant protein shake · 1 serving': [140, 26],
@@ -255,7 +253,7 @@ function tasksOrdered() {
 function sidebar() {
   const items = pages.map(([key, label]) =>
     '<button type="button" aria-label="' + label + '" data-action="page:' + key + '" class="nav-item ' + (page === key ? 'active' : '') + '"'
-    + (page === key ? ' aria-current="page"' : '') + '>' + icon(key === 'admin' ? 'settings' : key, 19) + '<span>' + label + '</span></button>');
+    + (page === key ? ' aria-current="page"' : '') + '>' + icon(key, 19) + '<span>' + label + '</span></button>');
   return '<aside class="sidebar"><a class="brand" href="#today"><span class="brand-mark">' + icon('logo', 19)
     + '</span><span>streakraj<span class="brand-period">.</span></span></a>'
     + '<nav aria-label="Main navigation">' + items.join('') + '</nav>'
@@ -560,11 +558,6 @@ function settingsPage() {
       + action('Enable notifications', 'notifications', 'bell')) + '</div>';
 }
 
-function adminPage() {
-  return panel('User accounts', '<p class="empty">Approve a Google email. The user can then sign in to their own dashboard.</p>',
-    action('Create user', 'account:create', 'plus', 'button primary'));
-}
-
 function render() {
   if (session !== account) return;
   const current = page === 'today' ? 'Today' : pages.find(([key]) => key === page)?.[1] || 'Settings';
@@ -576,7 +569,7 @@ function render() {
     + '</div>' + (page !== 'settings' && (syncError || !remote)
       ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Connecting to your account…')
         + '</span>' + action('Sync settings', 'page:settings', null, 'text-button') + '</div>' : '')
-    + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : page === 'admin' ? adminPage() : sectionPage(entries))
+    + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
     + '</main></div>';
 }
 
@@ -888,18 +881,6 @@ function go(destination) {
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 window.addEventListener('popstate', () => go(location.hash.slice(1)));
 
-function createUserForm() {
-  if (!account.admin) return;
-  openForm('Create user',
-    '<label>Google email<input type="email" name="email" autocomplete="off" maxlength="254" required></label>'
-    + '<label>Display name<input name="displayName" maxlength="48" required></label>',
-    async (fields) => {
-      const email = normalizeGoogleEmail(fields.get('email'));
-      await cloud.createAccount(email, validateDisplayName(fields.get('displayName')));
-      notify('Access approved for ' + email);
-    }, { submit: 'Approve access' });
-}
-
 function pickDay(next) {
   if (day === next) return;
   day = next;
@@ -972,10 +953,7 @@ root.addEventListener('click', (event) => {
   const command = event.target.closest('[data-action]')?.dataset.action;
   if (!command) return;
   const [type, key, detail] = command.split(':');
-  if (type === 'account') {
-    if (key === 'create') return createUserForm();
-    if (key === 'sign-out') return safe(() => cloud.signOut());
-  }
+  if (type === 'account' && key === 'sign-out') return safe(() => cloud.signOut());
   if (type === 'habit') {
     const habit = data.habits.find((item) => item.id === detail);
     if (key === 'new' || key === 'edit') return habitForm(habit);
