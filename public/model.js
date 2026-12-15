@@ -66,5 +66,5 @@ export function totals(entries) {
 }
 
 export function blank() {
-  return { entries: [], tasks: [], habits: [], habitChecks: [], timer: null, goals: { ...targets } };
+  return { entries: [], tasks: [], personalGoals: [], habits: [], habitChecks: [], timer: null, goals: { ...targets } };
 }

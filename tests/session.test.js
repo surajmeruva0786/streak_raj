@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { habitDay, everyDay } from '../public/habits.js';
 
 for (const { email, displayName, accountId } of [
   { email: 'RAJ@example.test', displayName: 'New User', accountId: 'google-google-uid' },
@@ -69,6 +70,12 @@ for (const { email, displayName, accountId } of [
       writeFileSync(join(site, 'config.js'), 'export const firebaseConfig = {};');
       writeFileSync(join(site, 'cloud.js'), 'export const connect = async () => globalThis.browser;');
       const browserCalls = [];
+      const today = habitDay();
+      const collections = {
+        personalGoals: [{ id: 'goal-1', title: 'Finish operating systems', progress: 40, nextStep: 'Review paging', deadline: today }],
+        habits: [{ id: 'habit-1', title: 'Read for ten minutes', versions: [{ from: today, source: 'manual', target: 1, days: everyDay }] }],
+        habitChecks: [{ id: 'habit-1_' + today, habitId: 'habit-1', day: today }],
+      };
       let onSession;
       globalThis.browser = {
         watchSession(cb) { onSession = cb; },
@@ -81,14 +88,16 @@ for (const { email, displayName, accountId } of [
           browserCalls.push(uid);
           return {
             watchEntries(_a, _b, cb) { cb([], { fromCache: false }); return () => {}; },
-            watch() { return () => {}; }, watchValue() { return () => {}; },
+            watch(type, cb) { cb(collections[type] ?? []); return () => {}; }, watchValue() { return () => {}; },
           };
         },
       };
       const generic = { textContent: '', close() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {} };
+      let dashboardClick;
       const root = {
         ...generic, innerHTML: '', replaceChildren() { this.innerHTML = ''; },
         classList: { add() {}, remove() {} },
+        addEventListener(_type, cb) { dashboardClick = cb; },
         querySelector(selector) { return selector === 'form' ? { addEventListener() {} } : generic; },
       };
       globalThis.document = { querySelector: (key) => key === '#app' ? root : generic, addEventListener() {} };
@@ -110,6 +119,10 @@ for (const { email, displayName, accountId } of [
       await new Promise(setImmediate);
       assert.ok(root.innerHTML.includes('Today, ' + displayName));
       assert.doesNotMatch(root.innerHTML, /data-action="page:admin"|Create user/);
+      assert.match(root.innerHTML, /Goal for today[\s\S]*Finish operating systems[\s\S]*Due today/);
+      assert.match(root.innerHTML, /Read for ten minutes[\s\S]*scheduled day in a row/);
+      dashboardClick({ target: { closest: () => ({ dataset: { action: 'page:goals' } }) } });
+      assert.match(root.innerHTML, /Your goals[\s\S]*Review paging[\s\S]*Mark complete/);
       assert.deepEqual(browserCalls, ['signOut', email.toLowerCase(), accountId]);
       await onSession(null);
       assert.equal(root.innerHTML, '');

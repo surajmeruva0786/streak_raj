@@ -1,6 +1,7 @@
+import { focusGoal, goalDeadline, goalEncouragement, goalOrder, readGoal } from './goals.js';
 import { icon } from './icons.js';
 import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
-import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays } from './habits.js';
+import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays, streakMilestones, streakEncouragement } from './habits.js';
 import { session } from './session.js';
 
 const account = session;
@@ -10,7 +11,7 @@ const root = document.querySelector('#app');
 const editor = document.querySelector('#editor');
 const toast = document.querySelector('#toast');
 const pages = [
-  ['today', 'Today'], ['habits', 'Habits'], ['study', 'Study'], ['training', 'Training'],
+  ['today', 'Today'], ['goals', 'Goals'], ['habits', 'Habits'], ['study', 'Study'], ['training', 'Training'],
   ['food', 'Nutrition'], ['tasks', 'Tasks'], ['history', 'History'],
 ];
 const foods = {
@@ -44,7 +45,8 @@ let linkedSubscription;
 let linkedRange;
 let linkedLoading = false;
 const loadedHabitCollections = new Set();
-const habitMilestones = [7, 30, 100, 365];
+let goalsLoaded = false;
+let goalSyncError = '';
 
 const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
@@ -180,6 +182,8 @@ function startSync() {
   linkedLoading = false;
   linkedEntries = [];
   loadedHabitCollections.clear();
+  goalsLoaded = false;
+  goalSyncError = '';
   habitSyncError = '';
   syncError = '';
   syncStatus = 'Connecting to Firestore';
@@ -193,6 +197,16 @@ function startSync() {
   };
   watchEntries();
   subscriptions = [
+    remote.watch('personalGoals', onlyCurrent((goals) => {
+      data.personalGoals = goals;
+      goalsLoaded = true;
+      render();
+    }), onlyCurrent((error) => {
+      goalSyncError = error.code === 'permission-denied'
+        ? 'Publish the updated Firestore rules to sync personal goals, then reload.'
+        : 'Goal sync is temporarily unavailable.';
+      render();
+    })),
     remote.watch('tasks', onlyCurrent((tasks) => { data.tasks = tasks; render(); })),
     remote.watchValue('timer', onlyCurrent((value) => { data.timer = value ?? null; render(); })),
     remote.watchValue('goals', onlyCurrent((value) => { data.goals = normalizeGoals(value); render(); })),
@@ -267,7 +281,7 @@ function toolbar() {
   const today = day === dateKey();
   return '<header class="topbar"><span class="breadcrumb">Workspace <span>/</span> <strong>'
     + (pages.find(([key]) => key === page)?.[1] || 'Settings') + '</strong></span>'
-    + '<div class="toolbar-actions">' + (page === 'habits' ? '' : '<div class="day-picker">'
+    + '<div class="toolbar-actions">' + (['habits', 'goals'].includes(page) ? '' : '<div class="day-picker">'
     + iconButton('Previous day', 'date:prev', 'left') + action(today ? 'Today' : shortDate(dayDate(day)), 'date:today', 'calendar', 'date-current', 'title="Jump to today"')
     + iconButton('Next day', 'date:next', 'right') + '</div>')
     + action('Quick add', 'add', 'plus', 'button primary quick-add', 'aria-label="Quick add"')
@@ -368,6 +382,89 @@ function chart() {
 
 function panel(title, body, control = '') {
   return '<section class="panel detail"><div class="panel-title"><h2>' + title + '</h2>' + control + '</div>' + body + '</section>';
+}
+
+function goalCard(goal, today, compact = false) {
+  const deadline = goalDeadline(goal, today);
+  const date = Number.isFinite(dayStart(goal.deadline))
+    ? fmtDate(dayDate(goal.deadline), { day: 'numeric', month: 'short', year: 'numeric' }) : goal.deadline;
+  return '<article class="goal-card' + (compact ? ' compact' : '') + '"><div class="goal-heading"><div>'
+    + '<h3>' + escape(goal.title) + '</h3><p>Deadline <time datetime="' + escape(goal.deadline) + '">' + escape(date) + '</time></p></div>'
+    + '<span class="goal-tag ' + deadline.tone + '">' + deadline.label + '</span></div>'
+    + '<div class="goal-progress"><progress value="' + goal.progress + '" max="100" aria-label="Goal progress"></progress>'
+    + '<strong>' + goal.progress + '%</strong></div>'
+    + (goal.nextStep && goal.progress < 100 ? '<p class="goal-step"><strong>Next step</strong> ' + escape(goal.nextStep) + '</p>' : '')
+    + (compact ? '<p class="goal-encouragement">' + goalEncouragement(goal, today) + '</p>' : '')
+    + '<div class="goal-actions">' + action('Edit progress', 'goal:edit:' + goal.id, 'edit', 'button')
+    + (compact ? '' : action('Delete', 'goal:delete:' + goal.id, null, 'text-button'))
+    + (goal.progress < 100 && !compact ? action('Mark complete', 'goal:complete:' + goal.id, 'check', 'button primary') : '')
+    + '</div></article>';
+}
+
+function goalsPanel(compact = false) {
+  const today = habitDay();
+  const title = compact ? 'Goal for today' : 'Your goals';
+  if (goalSyncError || !goalsLoaded) {
+    return panel(title, '<p class="empty">' + escape(goalSyncError || 'Loading goals…') + '</p>');
+  }
+  const create = action('New goal', 'goal:new', 'plus', 'button primary');
+  const focus = focusGoal(data.personalGoals, today);
+  if (compact && focus) {
+    return panel(title, goalCard(focus, today, true), action('All goals', 'page:goals', 'arrow', 'text-button'));
+  }
+  if (!focus && (compact || !data.personalGoals.length)) {
+    return panel(title, '<p class="empty">' + (data.personalGoals.length
+      ? 'You’ve completed every goal on your list. What would you like to work toward next?'
+      : 'Set a deadline and give yourself a first step.') + '</p>', create);
+  }
+  const groups = [
+    ['In progress', data.personalGoals.filter((goal) => goal.progress < 100)],
+    ['Completed', data.personalGoals.filter((goal) => goal.progress === 100)],
+  ];
+  return panel(title, groups.filter(([, goals]) => goals.length).map(([label, goals]) =>
+    '<div class="goal-group"><h3>' + label + '</h3><div class="goal-grid">'
+    + goalOrder(goals).map((goal) => goalCard(goal, today)).join('') + '</div></div>').join(''), create);
+}
+
+function streakCard(habit, context, stats, state, compact = false) {
+  const { today, checks, activity } = context;
+  const next = streakMilestones.find((milestone) => milestone > stats.current);
+  const labels = { off: 'Off day', due: 'Due', done: 'Done', missed: 'Missed' };
+  const week = Array.from({ length: 7 }, (_, index) => {
+    const date = moveHabitDay(today, index - 6);
+    const { status } = habitState(habit, date, today, checks, activity);
+    return '<li class="' + status + (date === today ? ' current' : '') + '" aria-label="' + date + ', ' + labels[status] + '">'
+      + '<span>' + weekdays[weekday(date)] + '</span><b aria-hidden="true">'
+      + (status === 'done' ? icon('check', 14) : status === 'missed' ? '×' : '·') + '</b></li>';
+  });
+  return '<div class="streak-card' + (stats.current ? ' lit' : '') + '"><div class="streak-heading">'
+    + '<span class="streak-flame">' + icon('fire', 30) + '</span><div>'
+    + (compact ? '<strong class="streak-habit">' + escape(habit.title) + '</strong>' : '')
+    + '<strong class="streak-count">' + stats.current + '</strong> <span>scheduled day' + (stats.current === 1 ? '' : 's') + ' in a row</span>'
+    + '</div></div><p>' + streakEncouragement(stats.current, state.status) + '</p>'
+    + '<ol class="streak-week" aria-label="Last seven days">' + week.join('') + '</ol>'
+    + (next ? '<p class="streak-next">' + (next - stats.current) + ' to your ' + next + '-day milestone</p>' : '')
+    + '</div>';
+}
+
+function todayStreaks() {
+  if (habitSyncError || habitsWaiting()) return '';
+  const context = habitContext();
+  const { today, checks, activity } = context;
+  const streaks = data.habits.filter((habit) => !habit.archivedOn && !habit.deleting
+    && !(linkedLoading && habit.versions.some(({ source }) => source !== 'manual')))
+    .map((habit) => ({
+      habit,
+      stats: habitStats(habit, today, checks, activity),
+      state: habitState(habit, today, today, checks, activity),
+    }));
+  const rank = ({ state, stats }) => state.status === 'due' && stats.current ? 0
+    : state.status === 'done' && streakMilestones.includes(stats.current) ? 1 : state.status === 'off' ? 3 : 2;
+  streaks.sort((a, b) => rank(a) - rank(b) || b.stats.current - a.stats.current);
+  const first = streaks[0];
+  if (!first) return '';
+  return panel('Habit streak', streakCard(first.habit, context, first.stats, first.state, true),
+    action('View habit', 'habit:view:' + first.habit.id, 'arrow', 'text-button'));
 }
 
 function habitContext() {
@@ -471,8 +568,6 @@ function habitsPage() {
   const stats = habitStats(habit, today, checks, activity);
   const schedule = scheduleOn(habit, habit.archivedOn || today);
   const pending = habit.versions.at(-1).from > today && !habit.archivedOn;
-  const milestone = !loading && !habit.archivedOn && state.status === 'done' && habitMilestones.includes(stats.current)
-    ? '<p class="habit-milestone">' + icon('fire', 19) + ' ' + stats.current + ' scheduled days in a row!</p>' : '';
   return '<div class="detail-grid habit-layout">' + panel('Your habits', '<ul class="rows habit-rows">' + habits.map((item) => {
     const current = habitState(item, today, today, checks, activity);
     const note = item.deleting ? 'Deletion pending' : item.archivedOn ? 'Archived' : current.status === 'off' ? 'Off today' : habitProgress(current);
@@ -484,9 +579,10 @@ function habitsPage() {
       : '<div class="habit-details"><p>' + sources[schedule.source] + ' · '
     + (schedule.days.length === 7 ? 'Daily' : schedule.days.map((day) => weekdays[day]).join(', '))
     + (pending ? ' · Changes start tomorrow' : '') + '</p>'
-    + '<dl class="habit-stats">' + [['Current streak', stats.current], ['Best streak', stats.best], ['Completed days', stats.completed]]
+    + (!loading && !habit.archivedOn ? streakCard(habit, context, stats, state) : '')
+    + '<dl class="habit-stats">' + [['Best streak', stats.best], ['Completed days', stats.completed]]
       .map(([label, value]) => '<div><dt>' + label + '</dt><dd>' + (loading ? '…' : value) + '</dd></div>').join('') + '</dl>'
-    + milestone + (habit.archivedOn ? '<p>Archived</p>' : state.status === 'off' ? '<p>Off today</p>'
+    + (habit.archivedOn ? '<p>Archived</p>' : state.status === 'off' ? '<p>Off today</p>'
       : '<div class="habit-current"><span>' + escape(habitProgress(state)) + '</span>' + habitToggle(habit, today, state) + '</div>')
     + habitCalendar(habit, context)
     + '<div class="habit-actions">'
@@ -497,6 +593,7 @@ function habitsPage() {
 
 function todayPage(entries) {
   return '<div class="hero-grid">' + focusCard() + quickCard() + '</div>' + metrics(entries)
+    + '<div class="detail-grid daily-motivation">' + goalsPanel(true) + todayStreaks() + '</div>'
     + '<div class="detail-grid"><div class="detail-stack">' + todayHabits() + panel('Activity log', entryRows(entries.slice(0, 6)),
       action('View history', 'page:history', 'arrow', 'text-button')) + '</div>'
     + '<div class="detail-stack">' + panel('Upcoming tasks', taskRows(tasksOrdered().filter((task) => !task.done).slice(0, 3)),
@@ -505,6 +602,7 @@ function todayPage(entries) {
 
 function sectionPage(entries) {
   if (page === 'habits') return habitsPage();
+  if (page === 'goals') return goalsPanel();
   if (page === 'tasks') return panel('Your tasks', taskRows(tasksOrdered()), action('New task', 'task:new', 'plus', 'button primary'));
   if (page === 'history') return '<div class="detail-grid">' + panel('Activity log', entryRows(entries)) + chart() + '</div>';
   const filtered = entries.filter((entry) => entryType(entry) === page);
@@ -562,7 +660,7 @@ function render() {
   if (session !== account) return;
   const current = page === 'today' ? 'Today' : pages.find(([key]) => key === page)?.[1] || 'Settings';
   const title = page === 'today' && day === dateKey() ? 'Today, ' + escape(profileName) + '.' : current;
-  const date = dateLabel(dayDate(page === 'habits' ? habitDay() : day));
+  const date = dateLabel(dayDate(['habits', 'goals'].includes(page) ? habitDay() : day));
   const entries = getEntries();
   root.innerHTML = sidebar() + '<div class="workspace">' + toolbar() + '<main id="main">'
     + '<div class="page-heading"><div><div class="date-label">' + escape(date) + '</div><h1>' + title + '</h1></div>'
@@ -703,6 +801,28 @@ function entryForm(kind, item) {
   });
 }
 
+function personalGoalForm(goal) {
+  openForm(goal ? 'Edit goal' : 'New goal',
+    field('Goal', 'title', goal?.title, { required: true })
+    + field('Deadline', 'deadline', goal?.deadline, { type: 'date', required: true, min: '0001-01-01', max: '9999-12-31' })
+    + field('Next step', 'nextStep', goal?.nextStep, { placeholder: 'One thing you can do today' })
+    + field('Progress (%)', 'progress', goal?.progress ?? 0, { type: 'number', required: true, min: 0, max: 100, step: 1 }),
+    async (fields) => {
+      const values = readGoal(fields);
+      if (goal) await activeAccount().update('personalGoals', goal.id, values);
+      else await put('personalGoals', { id: uid(), ...values });
+      notify(values.progress === 100 ? 'Goal completed!' : goal ? 'Goal updated' : 'Goal added');
+    });
+}
+
+function confirmGoalDeletion(goal) {
+  openForm('Delete goal?', '<p>Remove <strong>' + escape(goal.title) + '</strong> from your goals?</p>',
+    async () => {
+      await remove('personalGoals', goal.id);
+      notify('Goal deleted');
+    }, { submit: 'Delete goal', destructive: true });
+}
+
 function taskForm(task) {
   openForm(task ? 'Edit task' : 'New task',
     field('Task', 'title', task?.title, { required: true }) + field('Subject or project', 'subject', task?.subject)
@@ -813,7 +933,7 @@ async function toggleHabitCheck(habit, onDay) {
     await put('habitChecks', check);
     checks.add(check.id);
     const { current } = habitStats(habit, today, checks, activity);
-    const message = onDay === today && habitMilestones.includes(current)
+    const message = onDay === today && streakMilestones.includes(current)
       ? habit.title + ' · ' + current + ' scheduled days in a row!'
       : habit.title + ' completed';
     if (session === account) notify(message, () => remove('habitChecks', check.id));
@@ -954,6 +1074,17 @@ root.addEventListener('click', (event) => {
   if (!command) return;
   const [type, key, detail] = command.split(':');
   if (type === 'account' && key === 'sign-out') return safe(() => cloud.signOut());
+  if (type === 'goal') {
+    if (key === 'new') return personalGoalForm();
+    const goal = data.personalGoals.find((item) => item.id === detail);
+    if (!goal) return;
+    if (key === 'edit') return personalGoalForm(goal);
+    if (key === 'delete') return confirmGoalDeletion(goal);
+    if (key === 'complete' && goal.progress < 100) return safe(async () => {
+      await activeAccount().update('personalGoals', goal.id, { progress: 100 });
+      notify('Goal completed!');
+    });
+  }
   if (type === 'habit') {
     const habit = data.habits.find((item) => item.id === detail);
     if (key === 'new' || key === 'edit') return habitForm(habit);

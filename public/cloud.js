@@ -56,6 +56,7 @@ export async function connect(config) {
           }, onError);
         },
         put: (type, item) => firestore.setDoc(ref(type, item.id), item),
+        update: (type, id, values) => firestore.updateDoc(ref(type, id), values),
         remove: (type, id) => firestore.deleteDoc(ref(type, id)),
         async deleteHabit(id) {
           const habit = ref('habits', id);
@@ -94,7 +95,7 @@ export async function connect(config) {
           });
         },
         async export() {
-          const types = ['entries', 'tasks', 'habits', 'habitChecks'];
+          const types = ['entries', 'tasks', 'habits', 'habitChecks', 'personalGoals'];
           const snapshots = await Promise.all(types.map((type) => firestore.getDocsFromServer(collection(type))));
           return Object.fromEntries(types.map((type, index) =>
             [type, values(snapshots[index])]));

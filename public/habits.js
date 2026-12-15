@@ -87,3 +87,12 @@ export function updateHabit(habit, id, title, settings, today) {
   }
   return { ...habit, title, versions };
 }
+
+export const streakMilestones = [3, 7, 14, 30, 60, 100, 365];
+
+export function streakEncouragement(current, status) {
+  if (status === 'done' && streakMilestones.includes(current)) return 'Milestone reached. Take a moment to celebrate!';
+  if (status === 'off') return current ? 'Rest day. Your streak is safe until your next scheduled day.' : 'Your next scheduled day is a fresh start.';
+  if (status === 'done') return 'Today is checked off. Come back on your next scheduled day.';
+  return current ? 'One check-in today keeps your streak going.' : 'Check in today to light your first flame.';
+}
