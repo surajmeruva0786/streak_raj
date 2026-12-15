@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { habitDay, everyDay } from '../public/habits.js';
+import { dateKey, stepTotalId } from '../public/model.js';
 
 for (const { email, displayName, accountId } of [
   { email: 'RAJ@example.test', displayName: 'New User', accountId: 'google-google-uid' },
@@ -75,6 +76,8 @@ for (const { email, displayName, accountId } of [
         { id: 'steps-1', title: 'Steps', kind: 'steps', steps: 3000, at: Date.now() },
         { id: 'steps-2', title: 'Steps', kind: 'steps', steps: 1250, at: Date.now() },
       ];
+      let deliverEntries;
+      const stepWrites = [];
       const collections = {
         personalGoals: [{ id: 'goal-1', title: 'Finish operating systems', progress: 40, nextStep: 'Review paging', deadline: today }],
         habits: [{ id: 'habit-1', title: 'Read for ten minutes', versions: [{ from: today, source: 'manual', target: 1, days: everyDay }] }],
@@ -91,12 +94,23 @@ for (const { email, displayName, accountId } of [
         forAccount(uid) {
           browserCalls.push(uid);
           return {
-            watchEntries(_a, _b, cb) { cb(steps, { fromCache: false }); return () => {}; },
+            watchEntries(_a, _b, cb) { deliverEntries = cb; cb(steps, { fromCache: false }); return () => {}; },
+            async put(type, entry) {
+              assert.equal(type, 'entries');
+              stepWrites.push(entry);
+              deliverEntries([...steps, entry], { fromCache: false });
+            },
             watch(type, cb) { cb(collections[type] ?? []); return () => {}; }, watchValue() { return () => {}; },
           };
         },
       };
       const generic = { textContent: '', close() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {} };
+      let submitEditor;
+      const editor = {
+        ...generic, innerHTML: '', showModal() {},
+        addEventListener(type, cb) { if (type === 'submit') submitEditor = cb; },
+        querySelector() { return generic; },
+      };
       let dashboardClick;
       const root = {
         ...generic, innerHTML: '', replaceChildren() { this.innerHTML = ''; },
@@ -104,7 +118,7 @@ for (const { email, displayName, accountId } of [
         addEventListener(_type, cb) { dashboardClick = cb; },
         querySelector(selector) { return selector === 'form' ? { addEventListener() {} } : generic; },
       };
-      globalThis.document = { querySelector: (key) => key === '#app' ? root : generic, addEventListener() {} };
+      globalThis.document = { querySelector: (key) => key === '#app' ? root : key === '#editor' ? editor : generic, addEventListener() {} };
       globalThis.window = { addEventListener() {} };
       globalThis.location = { href: 'https://example.test/?profile=raj#admin', hash: '#admin', reload() { browserCalls.push('reload'); } };
       globalThis.history = { replaceState() {}, pushState() {} };
@@ -130,9 +144,27 @@ for (const { email, displayName, accountId } of [
       const goTo = (page) => dashboardClick({ target: { closest: () => ({ dataset: { action: 'page:' + page } }) } });
       goTo('history');
       assert.match(root.innerHTML, /4,250 total steps/);
-      assert.match(root.innerHTML, /1,250 steps/);
+      assert.doesNotMatch(root.innerHTML, /1,250 steps/);
       goTo('training');
       assert.match(root.innerHTML, /Step log[\s\S]*4,250 total steps/);
+      const openStepEditor = () => dashboardClick({
+        target: { closest: () => ({ dataset: { action: 'entry:steps' } }) },
+      });
+      for (const [previous, next] of [[4250, 6300], [6300, 6000], [6000, 0]]) {
+        openStepEditor();
+        assert.match(editor.innerHTML, new RegExp('name="steps" type="number" value="' + previous + '"'));
+        const OldFormData = globalThis.FormData;
+        try {
+          globalThis.FormData = class { get() { return String(next); } };
+          submitEditor({ preventDefault() {}, target: {} });
+          await new Promise(setImmediate);
+        } finally {
+          globalThis.FormData = OldFormData;
+        }
+        assert.ok(root.innerHTML.includes(next.toLocaleString('en-IN') + ' total steps'));
+      }
+      assert.deepEqual(stepWrites.map(({ id, steps }) => [id, steps]),
+        [6300, 6000, 0].map((count) => [stepTotalId(dateKey()), count]));
       goTo('goals');
       assert.match(root.innerHTML, /Your goals[\s\S]*Review paging[\s\S]*Mark complete/);
       assert.deepEqual(browserCalls, ['signOut', email.toLowerCase(), accountId]);

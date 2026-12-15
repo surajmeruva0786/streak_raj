@@ -1,6 +1,6 @@
 import { focusGoal, goalDeadline, goalEncouragement, goalOrder, readGoal } from './goals.js';
 import { icon } from './icons.js';
-import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
+import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets, entriesForDay, stepTotalId } from './model.js';
 import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays, streakMilestones, streakEncouragement, calorieAllowance, proteinShortfall } from './habits.js';
 import { session } from './session.js';
 
@@ -256,7 +256,7 @@ function watchLinkedEntries() {
 }
 
 function getEntries(key = day) {
-  return data.entries.filter((entry) => dateKey(entry.at) === key).sort((a, b) => b.at - a.at);
+  return entriesForDay(data.entries, key).sort((a, b) => b.at - a.at);
 }
 
 function tasksOrdered() {
@@ -308,7 +308,7 @@ function quickCard() {
     ['Add food', 'Log a meal', 'entry:food', 'food', 'peach'],
     ['Add task', 'Set a deadline', 'task:new', 'tasks', 'blue'],
     ['Add water', 'Log litres', 'entry:water', 'water', 'aqua'],
-    ['Add steps', 'Log step count', 'entry:steps', 'steps', 'mint'],
+    ['Update steps', 'Set daily total', 'entry:steps', 'steps', 'mint'],
   ];
   return '<section class="panel quick"><h2>Quick log</h2><div class="quick-grid">'
     + options.map(([label, sub, callback, glyph, color]) =>
@@ -352,8 +352,8 @@ function entryRows(entries) {
   return '<ul class="rows">' + entries.map((entry) =>
     '<li><span class="small-icon ' + colors[entryType(entry)] + '">' + icon(entryType(entry), 17) + '</span>'
     + '<button type="button" class="row-title" data-action="edit:' + escape(entry.id) + '"><strong>' + escape(entry.title)
-    + '</strong><small>' + escape(summary(entry)) + '</small></button><span class="row-time">' + time(entry.at)
-    + '</span>' + iconButton('Edit ' + escape(entry.title), 'edit:' + escape(entry.id), 'edit') + '</li>').join('') + '</ul>';
+    + '</strong><small>' + escape(summary(entry)) + '</small></button>'
+    + (entry.kind === 'steps' ? '' : '<span class="row-time">' + time(entry.at) + '</span>') + iconButton('Edit ' + escape(entry.title), 'edit:' + escape(entry.id), 'edit') + '</li>').join('') + '</ul>';
 }
 
 function taskRows(tasks) {
@@ -662,7 +662,7 @@ function sectionPage(entries) {
   return '<div class="detail-grid">' + panel('Exercise log', entryRows(filtered), buttons)
     + '<div class="detail-stack">' + panel('Step log',
       '<p class="empty">' + number(totals(steps).steps) + ' total steps</p>' + entryRows(steps),
-      action('Log steps', 'entry:steps', 'plus', 'button primary'))
+      action('Update steps', 'entry:steps', 'plus', 'button primary'))
     + (reps.size ? panel('Quick-set totals', breakdown(reps, (amount) => amount + ' reps')) : '') + '</div></div>';
 }
 
@@ -745,16 +745,30 @@ function getDate(fields, key) {
   return value ? new Date(value).getTime() : null;
 }
 
+function stepForm() {
+  const selectedDay = day;
+  const current = getEntries(selectedDay).find((entry) => entry.kind === 'steps');
+  openForm('Update steps',
+    '<p class="empty">' + escape(dateLabel(dayDate(selectedDay)))
+    + ' · Enter your current total for this day.</p>'
+    + numeric('Total steps', 'steps', current?.steps, { min: 0, step: 1 }),
+    async (values) => {
+      const count = String(values.get('steps') ?? '').trim();
+      const steps = Number(count);
+      if (!count || !Number.isSafeInteger(steps) || steps < 0) throw new Error('Enter a whole number of steps, zero or higher.');
+      const at = new Date(dayDate(selectedDay)).getTime();
+      await put('entries', { id: stepTotalId(selectedDay), kind: 'steps', title: 'Steps', at, steps });
+      notify('Step total updated');
+    });
+}
+
 function entryForm(kind, item) {
-  const titles = { water: 'Water', steps: 'Steps' };
-  const base = kind in titles ? '' : field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
+  if (kind === 'steps') return stepForm();
+  const base = kind === 'water' ? '' : field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
     'title', item?.title, { required: true });
   const timestamp = item?.at ?? (day === dateKey() ? Date.now() : new Date(dayDate(day)).getTime());
   let fields;
-  if (kind === 'steps') {
-    fields = numeric('Steps to add', 'steps', item?.steps, { min: 1, step: 1 })
-      + '<p class="empty">If you’re logging a running total from your phone, edit this entry as your count goes up.</p>';
-  } else if (kind === 'water') {
+  if (kind === 'water') {
     fields = numeric('Water (L)', 'litres', item?.litres, { min: 0.001, step: 0.001 });
   } else if (kind === 'study') {
     fields = field('Topic or notes', 'note', item?.note) + numeric('Minutes studied', 'minutes',
@@ -776,17 +790,14 @@ function entryForm(kind, item) {
       + numeric('Minutes', 'minutes', item?.minutes, { min: 1, step: 1 }) + '</div>';
   }
 
-  openForm((item ? 'Edit ' : 'Log ') + { study: 'study session', food: 'food', training: 'exercise', water: 'water', steps: 'steps' }[kind],
+  openForm((item ? 'Edit ' : 'Log ') + { study: 'study session', food: 'food', training: 'exercise', water: 'water' }[kind],
     base + fields + field('Logged at', 'at', localInput(timestamp), { type: 'datetime-local', required: true }),
     async (values) => {
-      const title = titles[kind] ?? getText(values, 'title');
+      const title = kind === 'water' ? 'Water' : getText(values, 'title');
       const at = getDate(values, 'at');
       const readNumber = (key) => Number(values.get(key) || 0);
       const entry = { ...(kind === 'food' ? item : undefined), id: item?.id ?? uid(), title, at, kind };
-      if (kind === 'steps') {
-        entry.steps = readNumber('steps');
-        if (!Number.isSafeInteger(entry.steps) || entry.steps < 1) throw new Error('Enter a positive whole number of steps.');
-      } else if (kind === 'water') {
+      if (kind === 'water') {
         entry.litres = readNumber('litres');
         if (!Number.isFinite(entry.litres) || entry.litres <= 0) throw new Error('Enter an amount greater than zero.');
         // Use the existing nutrition document format so approved browsers can sync water with the published rules.
@@ -1157,7 +1168,7 @@ root.addEventListener('click', (event) => {
   if (type === 'date') return pickDay(key === 'today' ? dateKey() : shiftDay(day, key === 'prev' ? -1 : 1));
   if (type === 'pick') return pickDay(key);
   if (type === 'edit') {
-    const item = data.entries.find((entry) => entry.id === key);
+    const item = getEntries().find((entry) => entry.id === key);
     if (item) entryForm(entryType(item), item);
     return;
   }

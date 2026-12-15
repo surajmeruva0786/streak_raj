@@ -50,6 +50,24 @@ export function entryType(entry) {
   return entry.kind === 'food' && typeof entry.litres === 'number' ? 'water' : entry.kind;
 }
 
+export function stepTotalId(day) {
+  return 'steps-total-' + day;
+}
+
+export function entriesForDay(entries, day) {
+  const daily = entries.filter((entry) => dateKey(entry.at) === day);
+  const steps = daily.filter((entry) => entry.kind === 'steps');
+  if (!steps.length) return daily;
+
+  const id = stepTotalId(day);
+  const total = steps.find((entry) => entry.id === id) ?? {
+    id, kind: 'steps', title: 'Steps',
+    at: Math.max(...steps.map((entry) => entry.at)),
+    steps: steps.reduce((sum, entry) => sum + entry.steps, 0),
+  };
+  return [...daily.filter((entry) => entry.kind !== 'steps'), total];
+}
+
 export function totals(entries) {
   return entries.reduce((sum, entry) => {
     if (entry.kind === 'steps') sum.steps += entry.steps;
