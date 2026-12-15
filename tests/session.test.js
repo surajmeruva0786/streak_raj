@@ -71,6 +71,10 @@ for (const { email, displayName, accountId } of [
       writeFileSync(join(site, 'cloud.js'), 'export const connect = async () => globalThis.browser;');
       const browserCalls = [];
       const today = habitDay();
+      const steps = [
+        { id: 'steps-1', title: 'Steps', kind: 'steps', steps: 3000, at: Date.now() },
+        { id: 'steps-2', title: 'Steps', kind: 'steps', steps: 1250, at: Date.now() },
+      ];
       const collections = {
         personalGoals: [{ id: 'goal-1', title: 'Finish operating systems', progress: 40, nextStep: 'Review paging', deadline: today }],
         habits: [{ id: 'habit-1', title: 'Read for ten minutes', versions: [{ from: today, source: 'manual', target: 1, days: everyDay }] }],
@@ -87,7 +91,7 @@ for (const { email, displayName, accountId } of [
         forAccount(uid) {
           browserCalls.push(uid);
           return {
-            watchEntries(_a, _b, cb) { cb([], { fromCache: false }); return () => {}; },
+            watchEntries(_a, _b, cb) { cb(steps, { fromCache: false }); return () => {}; },
             watch(type, cb) { cb(collections[type] ?? []); return () => {}; }, watchValue() { return () => {}; },
           };
         },
@@ -121,7 +125,15 @@ for (const { email, displayName, accountId } of [
       assert.doesNotMatch(root.innerHTML, /data-action="page:admin"|Create user/);
       assert.match(root.innerHTML, /Goal for today[\s\S]*Finish operating systems[\s\S]*Due today/);
       assert.match(root.innerHTML, /Read for ten minutes[\s\S]*scheduled day in a row/);
-      dashboardClick({ target: { closest: () => ({ dataset: { action: 'page:goals' } }) } });
+      assert.match(root.innerHTML, /data-action="entry:steps"/);
+      assert.match(root.innerHTML, /4,250/);
+      const goTo = (page) => dashboardClick({ target: { closest: () => ({ dataset: { action: 'page:' + page } }) } });
+      goTo('history');
+      assert.match(root.innerHTML, /4,250 total steps/);
+      assert.match(root.innerHTML, /1,250 steps/);
+      goTo('training');
+      assert.match(root.innerHTML, /Step log[\s\S]*4,250 total steps/);
+      goTo('goals');
       assert.match(root.innerHTML, /Your goals[\s\S]*Review paging[\s\S]*Mark complete/);
       assert.deepEqual(browserCalls, ['signOut', email.toLowerCase(), accountId]);
       await onSession(null);

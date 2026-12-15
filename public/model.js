@@ -52,6 +52,7 @@ export function entryType(entry) {
 
 export function totals(entries) {
   return entries.reduce((sum, entry) => {
+    if (entry.kind === 'steps') sum.steps += entry.steps;
     if (entry.kind === 'study') sum.seconds += entry.seconds;
     if (entry.kind === 'training') sum.sets += entry.mode === 'Run' ? 0 : entry.sets;
     if (entry.kind === 'food') {
@@ -62,7 +63,7 @@ export function totals(entries) {
       }
     }
     return sum;
-  }, { seconds: 0, sets: 0, calories: 0, protein: 0, water: 0 });
+  }, { seconds: 0, sets: 0, calories: 0, protein: 0, water: 0, steps: 0 });
 }
 
 export function blank() {

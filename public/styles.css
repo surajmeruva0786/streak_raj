@@ -100,7 +100,6 @@ h1 { font-family: Georgia, "Times New Roman", serif; font-size: clamp(40px, 4.3v
 .button.focus-secondary:hover { background: #ffffff35; }
 .quick { padding: 17px; }
 .quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
-.quick-tile:last-child { grid-column: 1 / -1; }
 .quick-tile { display: flex; align-items: center; gap: 9px; border: 1px solid #efecf3; background: #fbfafc; color: var(--ink); text-align: left; padding: 9px; border-radius: 10px; min-height: 61px; min-width: 0; }
 .quick-tile:hover { background: #f1ebfb; border-color: #e0d5f3; }
 .quick-tile strong, .quick-tile small { display: block; }
@@ -218,7 +217,6 @@ dialog form { padding: 17px 21px 20px; }
   .sample-control .text-button { min-height: 22px; }
   .hero-grid, .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-  .metric.aqua { grid-column: 1 / -1; }
   .focus { min-height: 193px; padding: 17px; }
   .quick { padding-block: 13px; }
   .quick-tile { min-height: 57px; }

@@ -53,7 +53,9 @@ service cloud.firestore {
         || (collection == 'tasks' && incoming.id == id)
         || (collection == 'personalGoals' && validGoal(id))
         || (collection == 'entries' && incoming.id == id && incoming.at is number
-          && incoming.kind in ['study', 'training', 'food'])
+          && (incoming.kind in ['study', 'training', 'food']
+            || (incoming.kind == 'steps' && incoming.steps is int
+              && incoming.steps > 0 && incoming.steps <= 9007199254740991)))
         || (collection == 'habitChecks' && incoming.keys().hasOnly(['id', 'habitId', 'day'])
           && incoming.id == id
           && incoming.habitId is string && incoming.habitId.matches('[^/]+')

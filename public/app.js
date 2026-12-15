@@ -308,6 +308,7 @@ function quickCard() {
     ['Add food', 'Log a meal', 'entry:food', 'food', 'peach'],
     ['Add task', 'Set a deadline', 'task:new', 'tasks', 'blue'],
     ['Add water', 'Log litres', 'entry:water', 'water', 'aqua'],
+    ['Add steps', 'Log step count', 'entry:steps', 'steps', 'mint'],
   ];
   return '<section class="panel quick"><h2>Quick log</h2><div class="quick-grid">'
     + options.map(([label, sub, callback, glyph, color]) =>
@@ -326,6 +327,7 @@ function metrics(entries) {
     ['Calories', number(sum.calories) + ' <em>kcal</em>', 'Goal ' + number(data.goals.calories) + ' kcal', sum.calories / data.goals.calories, 'fire', 'peach'],
     ['Protein', number(sum.protein) + ' <em>g</em>', 'Goal ' + number(data.goals.protein) + ' g', sum.protein / data.goals.protein, 'protein', 'blue'],
     ['Water', litres(sum.water) + ' <em>L</em>', 'Goal ' + litres(data.goals.water) + ' L', sum.water / data.goals.water, 'water', 'aqua'],
+    ['Steps', number(sum.steps), 'Daily total', null, 'steps', 'mint'],
   ];
   return '<section class="metric-grid" aria-label="Day summary">' + values.map(([label, amount, sub, progress, glyph, color]) =>
     '<article class="panel metric ' + color + '"><div class="metric-label"><span class="small-icon ' + color + '">'
@@ -335,6 +337,7 @@ function metrics(entries) {
 }
 
 function summary(entry) {
+  if (entry.kind === 'steps') return number(entry.steps) + (entry.steps === 1 ? ' step' : ' steps');
   if (entry.kind === 'study') return duration(Math.floor(entry.seconds / 60)) + (entry.note ? ' · ' + entry.note : '');
   if (entryType(entry) === 'water') return litres(entry.litres) + ' L';
   if (entry.kind === 'food') return number(entry.calories) + ' kcal · ' + number(entry.protein) + ' g protein';
@@ -345,7 +348,7 @@ function summary(entry) {
 
 function entryRows(entries) {
   if (!entries.length) return '<p class="empty">No entries logged for this day.</p>';
-  const colors = { study: 'lilac', food: 'peach', training: 'mint', water: 'aqua' };
+  const colors = { study: 'lilac', food: 'peach', training: 'mint', water: 'aqua', steps: 'mint' };
   return '<ul class="rows">' + entries.map((entry) =>
     '<li><span class="small-icon ' + colors[entryType(entry)] + '">' + icon(entryType(entry), 17) + '</span>'
     + '<button type="button" class="row-title" data-action="edit:' + escape(entry.id) + '"><strong>' + escape(entry.title)
@@ -604,7 +607,9 @@ function sectionPage(entries) {
   if (page === 'habits') return habitsPage();
   if (page === 'goals') return goalsPanel();
   if (page === 'tasks') return panel('Your tasks', taskRows(tasksOrdered()), action('New task', 'task:new', 'plus', 'button primary'));
-  if (page === 'history') return '<div class="detail-grid">' + panel('Activity log', entryRows(entries)) + chart() + '</div>';
+  if (page === 'history') return '<div class="detail-grid">'
+    + panel('Activity log', '<p class="empty">' + number(totals(entries).steps) + ' total steps</p>' + entryRows(entries))
+    + chart() + '</div>';
   const filtered = entries.filter((entry) => entryType(entry) === page);
   const buttons = action(page === 'study' ? 'Log study' : page === 'food' ? 'Log food' : 'Log exercise', 'entry:' + page, 'plus', 'button primary');
   if (page === 'study') {
@@ -633,9 +638,12 @@ function sectionPage(entries) {
   for (const entry of filtered.filter((entry) => entry.mode === 'Quick set' && entry.reps)) {
     reps.set(entry.title, (reps.get(entry.title) || 0) + entry.reps * entry.sets);
   }
-  if (reps.size) return '<div class="detail-grid">' + panel('Exercise log', entryRows(filtered), buttons)
-    + panel('Quick-set totals', breakdown(reps, (amount) => amount + ' reps')) + '</div>';
-  return panel('Exercise log', entryRows(filtered), buttons);
+  const steps = entries.filter((entry) => entry.kind === 'steps');
+  return '<div class="detail-grid">' + panel('Exercise log', entryRows(filtered), buttons)
+    + '<div class="detail-stack">' + panel('Step log',
+      '<p class="empty">' + number(totals(steps).steps) + ' total steps</p>' + entryRows(steps),
+      action('Log steps', 'entry:steps', 'plus', 'button primary'))
+    + (reps.size ? panel('Quick-set totals', breakdown(reps, (amount) => amount + ' reps')) : '') + '</div></div>';
 }
 
 function breakdown(items, format) {
@@ -718,11 +726,15 @@ function getDate(fields, key) {
 }
 
 function entryForm(kind, item) {
-  const base = kind === 'water' ? '' : field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
+  const titles = { water: 'Water', steps: 'Steps' };
+  const base = kind in titles ? '' : field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
     'title', item?.title, { required: true });
   const timestamp = item?.at ?? (day === dateKey() ? Date.now() : new Date(dayDate(day)).getTime());
   let fields;
-  if (kind === 'water') {
+  if (kind === 'steps') {
+    fields = numeric('Steps to add', 'steps', item?.steps, { min: 1, step: 1 })
+      + '<p class="empty">If you’re logging a running total from your phone, edit this entry as your count goes up.</p>';
+  } else if (kind === 'water') {
     fields = numeric('Water (L)', 'litres', item?.litres, { min: 0.001, step: 0.001 });
   } else if (kind === 'study') {
     fields = field('Topic or notes', 'note', item?.note) + numeric('Minutes studied', 'minutes',
@@ -744,14 +756,17 @@ function entryForm(kind, item) {
       + numeric('Minutes', 'minutes', item?.minutes, { min: 1, step: 1 }) + '</div>';
   }
 
-  openForm((item ? 'Edit ' : 'Log ') + { study: 'study session', food: 'food', training: 'exercise', water: 'water' }[kind],
+  openForm((item ? 'Edit ' : 'Log ') + { study: 'study session', food: 'food', training: 'exercise', water: 'water', steps: 'steps' }[kind],
     base + fields + field('Logged at', 'at', localInput(timestamp), { type: 'datetime-local', required: true }),
     async (values) => {
-      const title = kind === 'water' ? 'Water' : getText(values, 'title');
+      const title = titles[kind] ?? getText(values, 'title');
       const at = getDate(values, 'at');
       const readNumber = (key) => Number(values.get(key) || 0);
       const entry = { ...(kind === 'food' ? item : undefined), id: item?.id ?? uid(), title, at, kind };
-      if (kind === 'water') {
+      if (kind === 'steps') {
+        entry.steps = readNumber('steps');
+        if (!Number.isSafeInteger(entry.steps) || entry.steps < 1) throw new Error('Enter a positive whole number of steps.');
+      } else if (kind === 'water') {
         entry.litres = readNumber('litres');
         if (!Number.isFinite(entry.litres) || entry.litres <= 0) throw new Error('Enter an amount greater than zero.');
         // Use the existing nutrition document format so approved browsers can sync water with the published rules.
@@ -1148,7 +1163,7 @@ root.addEventListener('click', (event) => {
     openForm('Quick add', '<div class="quick-menu">'
       + action('Study session', 'choose:study', 'study') + action('Exercise', 'choose:training', 'training')
       + action('Food', 'choose:food', 'food') + action('Task', 'choose:tasks', 'tasks')
-      + action('Water', 'choose:water', 'water') + '</div>', null);
+      + action('Water', 'choose:water', 'water') + action('Steps', 'choose:steps', 'steps') + '</div>', null);
     editor.querySelector('.form-actions').hidden = true;
     editor.querySelector('.quick-menu').onclick = (event) => {
       const kind = event.target.closest('button')?.dataset.action.split(':')[1];
