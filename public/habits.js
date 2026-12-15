@@ -7,8 +7,13 @@ export const sources = {
   manual: 'Manual check-in',
   study: 'Study time',
   water: 'Water intake',
+  calories: 'Calories logged',
+  protein: 'Protein logged',
   gym: 'Gym log',
 };
+
+export const calorieAllowance = 150;
+export const proteinShortfall = 30;
 
 export function habitDay(at = Date.now()) {
   const [day, month, year] = indiaDate.format(at).split('/');
@@ -40,9 +45,17 @@ export function indexHabitEntries(entries) {
   for (const entry of entries) {
     if (entry.id.startsWith('demo-')) continue;
     const day = habitDay(entry.at);
-    const progress = days.get(day) ?? { study: 0, water: 0, gym: 0 };
+    const progress = days.get(day) ?? { study: 0, water: 0, gym: 0, calories: 0, protein: 0, foodLogged: false };
     if (entry.kind === 'study') progress.study += entry.seconds / 60;
-    if (entry.kind === 'food' && Number.isFinite(entry.litres)) progress.water += entry.litres;
+    if (entry.kind === 'food') {
+      if (typeof entry.litres === 'number') {
+        if (Number.isFinite(entry.litres)) progress.water += entry.litres;
+      } else {
+        if (Number.isFinite(entry.calories)) progress.calories += entry.calories;
+        if (Number.isFinite(entry.protein)) progress.protein += entry.protein;
+        progress.foodLogged ||= Number.isFinite(entry.calories) || Number.isFinite(entry.protein);
+      }
+    }
     if (entry.kind === 'training' && entry.mode === 'Gym') progress.gym = 1;
     days.set(day, progress);
   }
@@ -55,9 +68,14 @@ export function habitState(habit, day, today, checks, activity) {
     return { status: 'off' };
   }
   const { source, target } = schedule;
-  const amount = source === 'manual' ? Number(checks.has(checkId(habit, day))) : activity.get(day)?.[source] ?? 0;
-  const status = day > today ? 'future' : amount + 1e-9 >= target ? 'done' : day === today ? 'due' : 'missed';
-  return { status, source, target, amount };
+  const progress = activity.get(day);
+  const amount = source === 'manual' ? Number(checks.has(checkId(habit, day))) : progress?.[source] ?? 0;
+  const foodLogged = progress?.foodLogged === true;
+  let qualifies = amount + 1e-9 >= target;
+  if (source === 'calories') qualifies = foodLogged && amount <= target + calorieAllowance + 1e-9;
+  if (source === 'protein') qualifies = foodLogged && amount - (target - proteinShortfall) > 1e-9;
+  const status = day > today ? 'future' : qualifies ? 'done' : day === today ? 'due' : 'missed';
+  return { status, source, target, amount, foodLogged };
 }
 
 export function habitStats(habit, today, checks, activity) {

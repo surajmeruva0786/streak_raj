@@ -1,7 +1,7 @@
 import { focusGoal, goalDeadline, goalEncouragement, goalOrder, readGoal } from './goals.js';
 import { icon } from './icons.js';
 import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets } from './model.js';
-import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays, streakMilestones, streakEncouragement } from './habits.js';
+import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays, streakMilestones, streakEncouragement, calorieAllowance, proteinShortfall } from './habits.js';
 import { session } from './session.js';
 
 const account = session;
@@ -440,11 +440,21 @@ function streakCard(habit, context, stats, state, compact = false) {
       + '<span>' + weekdays[weekday(date)] + '</span><b aria-hidden="true">'
       + (status === 'done' ? icon('check', 14) : status === 'missed' ? '×' : '·') + '</b></li>';
   });
+  let encouragement = streakEncouragement(stats.current, state.status);
+  if (state.source === 'calories' && state.foodLogged) {
+    if (state.status === 'done' && !streakMilestones.includes(stats.current)) {
+      encouragement = 'You’re within your calorie limit so far. The streak updates as you log meals.';
+    }
+    if (state.status === 'due') encouragement = 'Today’s calories are over the allowed limit. Your next scheduled day is a fresh start.';
+  }
+  if (state.source === 'protein' && state.status === 'due') {
+    encouragement = 'Log your meals to see how close you are to your protein target.';
+  }
   return '<div class="streak-card' + (stats.current ? ' lit' : '') + '"><div class="streak-heading">'
     + '<span class="streak-flame">' + icon('fire', 30) + '</span><div>'
     + (compact ? '<strong class="streak-habit">' + escape(habit.title) + '</strong>' : '')
     + '<strong class="streak-count">' + stats.current + '</strong> <span>scheduled day' + (stats.current === 1 ? '' : 's') + ' in a row</span>'
-    + '</div></div><p>' + streakEncouragement(stats.current, state.status) + '</p>'
+    + '</div></div><p>' + encouragement + '</p>'
     + '<ol class="streak-week" aria-label="Last seven days">' + week.join('') + '</ol>'
     + (next ? '<p class="streak-next">' + (next - stats.current) + ' to your ' + next + '-day milestone</p>' : '')
     + '</div>';
@@ -487,12 +497,16 @@ function habitProgress(state) {
   if (linkedLoading) return 'Loading linked logs…';
   if (state.source === 'study') return duration(Math.floor(state.amount)) + ' / ' + duration(state.target);
   if (state.source === 'water') return litres(state.amount) + ' / ' + litres(state.target) + ' L';
+  if (state.source === 'calories') return state.foodLogged
+    ? number(state.amount) + ' kcal · Limit ' + number(state.target + calorieAllowance) + ' kcal' : 'Log a meal to track calories';
+  if (state.source === 'protein') return state.foodLogged
+    ? number(state.amount) + ' g · Goal ' + number(state.target) + ' g' : 'Log a meal to track protein';
   return state.status === 'done' ? 'Gym session logged' : 'Log a gym session';
 }
 
 function habitToggle(habit, onDay, state) {
   if (state.source !== 'manual') return state.status === 'done' && !linkedLoading
-    ? '<span class="habit-done">' + icon('check', 16) + ' Done</span>' : '';
+    ? '<span class="habit-done">' + icon('check', 16) + (state.source === 'calories' ? ' On track' : ' Done') + '</span>' : '';
   const done = state.status === 'done';
   return action(done ? 'Undo' : 'Done', 'habit-check:' + habit.id + ':' + onDay,
     done ? null : 'check', done ? 'text-button' : 'button primary',
@@ -908,12 +922,18 @@ function habitForm(habit) {
     + select('How it counts', 'source', Object.values(sources), sources[schedule?.source || 'manual'])
     + '<div data-goal="study">' + numeric('Study minutes', 'studyGoal', schedule?.source === 'study' ? schedule.target : 120, { min: 1, step: 1 }) + '</div>'
     + '<div data-goal="water">' + numeric('Litres of water', 'waterGoal', schedule?.source === 'water' ? schedule.target : data.goals.water, { min: 0.001, step: 0.001 }) + '</div>'
+    + '<div data-goal="calories">' + numeric('Calorie target (kcal)', 'caloriesGoal',
+      schedule?.source === 'calories' ? schedule.target : data.goals.calories, { min: 1 })
+    + '<p class="empty">Up to ' + calorieAllowance + ' kcal over the target still counts.</p></div>'
+    + '<div data-goal="protein">' + numeric('Protein target (g)', 'proteinGoal',
+      schedule?.source === 'protein' ? schedule.target : data.goals.protein, { min: 0.1 })
+    + '<p class="empty">Less than ' + proteinShortfall + ' g below the target still counts. Going over still counts.</p></div>'
     + (habit ? '<p class="empty">Schedule and target changes take effect tomorrow in India.</p>' : ''),
   async (values) => {
     const days = values.getAll('habitDay').map(Number).sort((a, b) => a - b);
     if (!days.length) throw new Error('Choose at least one scheduled day.');
     const source = Object.keys(sources).find((key) => sources[key] === values.get('source'));
-    const target = source === 'study' || source === 'water' ? Number(values.get(source + 'Goal')) : 1;
+    const target = values.has(source + 'Goal') ? Number(values.get(source + 'Goal')) : 1;
     if (!Number.isFinite(target) || target <= 0) throw new Error('Enter a target greater than zero.');
     const latest = habit && data.habits.find((item) => item.id === habit.id);
     if (habit && (!latest || latest.archivedOn || latest.deleting)) throw new Error('This habit is no longer editable.');
