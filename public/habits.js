@@ -141,3 +141,17 @@ export function streakEncouragement(current, status) {
   if (status === 'done') return 'Today is checked off. Come back on your next scheduled day.';
   return current ? 'One check-in today keeps your streak going.' : 'Check in today to light your first flame.';
 }
+
+export function streakStatus(habit, state, current) {
+  if (habit.deleting || habit.archivedOn || state.status === 'off') return 'rest';
+  if (state.status === 'done') return 'earned';
+  return current > 0 && state.status === 'due' ? 'risk' : 'start';
+}
+
+export function streakDeadline(now = Date.now()) {
+  const midnight = dayStart(moveHabitDay(habitDay(now), 1));
+  const minutes = Math.ceil((midnight - now) / 60000);
+  const hours = Math.floor(minutes / 60);
+  const left = (hours ? hours + 'h ' : '') + minutes % 60 + 'm';
+  return { urgent: minutes <= 180, left };
+}

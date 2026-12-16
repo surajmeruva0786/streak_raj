@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { stepTotalId } from '../public/model.js';
-import { dayStart, everyDay, habitState, habitStats, indexHabitEntries, sources, updateHabit } from '../public/habits.js';
+import { dayStart, everyDay, habitState, habitStats, streakStatus, streakDeadline, indexHabitEntries, sources, updateHabit } from '../public/habits.js';
 
 const day = '2026-12-15';
 const nextDay = '2026-12-16';
@@ -117,4 +117,43 @@ test('editing one activity target starts a new version while saving the same tar
   assert.deepEqual(changed.versions[0].target, target);
   assert.equal(changed.versions[1].from, nextDay);
   assert.equal(changed.versions[1].target.squats, 40);
+});
+
+test('only open streaks due today are at risk and checking in removes risk', () => {
+  const manual = habit('manual', 1);
+  const completed = new Set(['manual_' + day]);
+  const status = (item,date) => {
+    const state = habitState(item,date,date,completed,new Map());
+    return streakStatus(item,state,habitStats(item,date,completed,new Map()).current);
+  };
+  assert.equal(status(manual,day),'earned');
+  assert.equal(status(manual,nextDay),'risk');
+  assert.equal(status({...manual, archivedOn:nextDay},nextDay),'rest');
+  assert.equal(status({...manual, deleting:true},nextDay),'rest');
+  assert.equal(status(manual,'2026-12-17'),'start');
+  const weekly = { ...manual, versions:[{...manual.versions[0], days:[2]}] };
+  assert.equal(status(weekly,nextDay),'rest');
+  completed.add('manual_' + nextDay);
+  assert.equal(status(manual,nextDay),'earned');
+});
+
+test('a later food entry can put a nutrition streak back at risk', () => {
+  const macros = habit('nutrition',{calories:2000,protein:100});
+  const logs = [meal('a',1800,100),meal('b',2000,100,nextDay)];
+  const status = () => {
+    const activity = indexHabitEntries(logs);
+    return streakStatus(macros,habitState(macros,nextDay,nextDay,checks,activity),
+      habitStats(macros,nextDay,checks,activity).current);
+  };
+  assert.equal(status(),'earned');
+  logs.push(meal('c',151,0,nextDay));
+  assert.equal(status(),'risk');
+});
+
+test('countdown highlights the last three hours and resets at midnight IST', () => {
+  const midnight = Date.parse('2026-12-16T18:30:00Z');
+  assert.deepEqual(streakDeadline(midnight - 10800001),{urgent:false,left:'3h 1m'});
+  assert.deepEqual(streakDeadline(midnight - 10800000),{urgent:true,left:'3h 0m'});
+  assert.deepEqual(streakDeadline(midnight - 1),{urgent:true,left:'1m'});
+  assert.deepEqual(streakDeadline(midnight),{urgent:false,left:'24h 0m'});
 });

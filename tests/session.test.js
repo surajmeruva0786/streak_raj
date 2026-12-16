@@ -159,6 +159,10 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /Squats<\/div><div class="metric-value">24 <em>reps<\/em>/);
       assert.doesNotMatch(root.innerHTML, /Training<\/div><div class="metric-value">/);
       const goTo = (page) => dashboardClick({ target: { closest: () => ({ dataset: { action: 'page:' + page } }) } });
+      assert.match(root.innerHTML, /streak-badge earned[\s\S]*1 day/);
+      goTo('habits');
+      assert.match(root.innerHTML, /Your habits[\s\S]*streak-badge earned[\s\S]*1 day/);
+      assert.doesNotMatch(root.innerHTML, /streak-warning/);
       goTo('history');
       assert.match(root.innerHTML, /4,250 total steps/);
       assert.doesNotMatch(root.innerHTML, /1,250 steps/);

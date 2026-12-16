@@ -483,3 +483,29 @@ button.habit-day:hover { border-color: var(--purple); }
 .meal-total { padding: 10px; background: #e3f7ee; color: #195c4b; border-radius: 10px; font-weight: 650; }
 .ai-examples button { font-size: 12px; padding: 0 10px; border-radius: 20px; color: var(--purple-deep); }
 #coach .field-pair label { min-width: 0; }
+
+.habit-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.habit-row > span:first-child { min-width: 0; line-height: 1.35; }
+.streak-badge {
+  display: inline-grid; justify-items: center; gap: 2px; flex-shrink: 0; min-width: 76px;
+  padding: 5px 8px; border-radius: 11px; background: #f3f2f7; color: #625d74;
+  font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+}
+.streak-badge b { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 750; }
+.streak-badge.earned { background: #def6eb; color: #146046; }
+.streak-badge.earned svg { fill: #ffb64d; stroke: #94420e; }
+.streak-badge.risk, .streak-warning { color: #923c0d; background: #fff0d9; }
+.streak-badge.risk svg { fill: #ff9b42; }
+.streak-warning {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 4px 10px; padding: 10px 12px; border-radius: 10px; margin: 8px 0;
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.streak-warning.urgent, .streak-warning.urgent + .habit-rows .streak-badge.risk {
+  color: #98253b; background: #ffe5e9;
+}
+@media (max-width: 430px) {
+  .habit-row { gap: 6px; }
+  .streak-badge { min-width: 68px; padding-inline: 5px; }
+  .habit-rows .button { padding-inline: 8px; }
+}

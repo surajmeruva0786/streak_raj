@@ -3,7 +3,7 @@ import { analysisHabits, analysisMetrics, buildAnalysis } from './analysis.js';
 import { focusGoal, goalDeadline, goalEncouragement, goalOrder, readGoal } from './goals.js';
 import { icon } from './icons.js';
 import { blank, dateKey, shiftDay, localInput, clock, elapsed, duration, totals, normalizeGoals, entryType, quickSets, entriesForDay, stepTotalId } from './model.js';
-import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays, streakMilestones, streakEncouragement, calorieAllowance, proteinShortfall } from './habits.js';
+import { checkId, dayStart, everyDay, habitDay, habitState, habitStats, streakStatus, streakDeadline, indexHabitEntries, moveHabitDay, scheduleOn, sources, updateHabit, weekday, weekdays, streakMilestones, streakEncouragement, calorieAllowance, proteinShortfall } from './habits.js';
 import { session } from './session.js';
 
 const account = session;
@@ -493,18 +493,41 @@ function streakCard(habit, context, stats, state, compact = false) {
     + '</div>';
 }
 
-function todayStreaks() {
-  if (habitSyncError || habitsWaiting()) return '';
-  const context = habitContext();
+function habitRows(context) {
   const { today, checks, activity } = context;
-  const streaks = data.habits.filter((habit) => !habit.archivedOn && !habit.deleting
-    && !(linkedLoading && habit.versions.some(({ source }) => source !== 'manual')))
-    .map((habit) => ({
-      habit,
-      stats: habitStats(habit, today, checks, activity),
-      state: habitState(habit, today, today, checks, activity),
-    }));
-  const rank = ({ state, stats }) => state.status === 'due' && stats.current ? 0
+  return data.habits.map(habit => {
+    const loading = linkedLoading && habit.versions.some(v => v.source !== 'manual');
+    const state = habitState(habit, today, today, checks, activity);
+    const stats = loading ? null : habitStats(habit, today, checks, activity);
+    const status = loading ? 'loading' : streakStatus(habit, state, stats.current);
+    return { habit, state, stats, status };
+  });
+}
+
+function streakBadge({ habit, state, stats, status }) {
+  if (habit.deleting) return '';
+  if (!stats) return '<span class="streak-badge">Loading…</span>';
+  const label = status === 'risk' ? 'At risk' : status === 'earned'
+    ? (state.source === 'manual' ? 'Done' : 'On track')
+    : status === 'start' ? 'Start today' : habit.archivedOn ? 'Archived' : 'Rest day';
+  const count = stats.current + (stats.current === 1 ? ' day' : ' days');
+  return '<span class="streak-badge ' + status + '"><b>' + icon('fire', 15) + count
+    + '</b><span>' + label + '</span></span>';
+}
+
+function streakWarning(rows) {
+  const count = rows.filter(row => row.status === 'risk').length;
+  if (!count) return '';
+  const { urgent, left } = streakDeadline();
+  return '<div class="streak-warning' + (urgent ? ' urgent' : '') + '"><strong>' + count
+    + (count === 1 ? ' streak' : ' streaks') + ' at risk</strong><span><b data-streak-time>'
+    + left + '</b> until midnight IST</span></div>';
+}
+
+function todayStreaks(context, rows) {
+  if (habitSyncError || habitsWaiting()) return '';
+  const streaks = rows.filter(({ habit, stats }) => !habit.archivedOn && !habit.deleting && stats);
+  const rank = ({ state, stats, status }) => status === 'risk' ? 0
     : state.status === 'done' && streakMilestones.includes(stats.current) ? 1 : state.status === 'off' ? 3 : 2;
   streaks.sort((a, b) => rank(a) - rank(b) || b.stats.current - a.stats.current);
   const first = streaks[0];
@@ -553,27 +576,25 @@ function habitToggle(habit, onDay, state) {
     'aria-label="' + (done ? 'Undo ' : 'Complete ') + escape(habit.title) + '"');
 }
 
-function todayHabits() {
+function todayHabits({ today }, rows) {
   const link = action('All habits', 'page:habits', 'arrow', 'text-button');
   if (habitSyncError || habitsWaiting()) {
     return panel('Habits today', '<p class="empty">' + escape(habitSyncError || 'Loading habits…') + '</p>', link);
   }
-  const { today, checks, activity } = habitContext();
-  const due = data.habits.filter((habit) => !habit.archivedOn && !habit.deleting)
-    .map((habit) => ({ habit, state: habitState(habit, today, today, checks, activity) }))
-    .filter(({ state }) => state.status !== 'off')
-    .sort((a, b) => Number(a.state.status === 'done') - Number(b.state.status === 'done'));
+  const due = rows.filter(({ habit, state }) => !habit.archivedOn && !habit.deleting && state.status !== 'off')
+    .sort((a, b) => Number(b.status === 'risk') - Number(a.status === 'risk')
+      || Number(a.state.status === 'done') - Number(b.state.status === 'done'));
   if (!due.length) {
     const active = data.habits.some((habit) => !habit.archivedOn && !habit.deleting);
     return panel('Habits today', '<p class="empty">' + (active ? 'No habits scheduled today.' : 'Create a habit to start a streak.') + '</p>',
       active ? link : action('New habit', 'habit:new', 'plus', 'button primary'));
   }
-  return panel('Habits today', '<ul class="rows habit-rows">' + due.map(({ habit, state }) =>
-    '<li><span class="small-icon ' + (state.status === 'done' && !(linkedLoading && state.source !== 'manual') ? 'mint' : 'lilac') + '">'
-    + icon(state.status === 'done' ? 'check' : 'habits', 17) + '</span>'
-    + '<button type="button" class="row-title" data-action="habit:view:' + habit.id + '"><strong>' + escape(habit.title)
-    + '</strong><small>' + escape(habitProgress(state)) + '</small></button>'
-    + habitToggle(habit, today, state) + '</li>').join('') + '</ul>', link);
+  return panel('Habits today', streakWarning(due) + '<ul class="rows habit-rows">' + due.map(row => {
+    const { habit, state } = row;
+    return '<li><button type="button" class="row-title habit-row" data-action="habit:view:' + habit.id + '">'
+      + '<span><strong>' + escape(habit.title) + '</strong><small>' + escape(habitProgress(state)) + '</small></span>'
+      + streakBadge(row) + '</button>' + (state.source === 'manual' ? habitToggle(habit, today, state) : '') + '</li>';
+  }).join('') + '</ul>', link);
 }
 
 const monthFormat = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -616,28 +637,28 @@ function habitsPage() {
     || a.title.localeCompare(b.title));
   if (!habits.length) return panel('Your habits', '<p class="empty">Create a habit to start tracking your streak.</p>', create);
   const context = habitContext();
-  const { today, checks, activity } = context;
+  const { today } = context;
+  const rows = new Map(habitRows(context).map(row => [row.habit.id, row]));
   const habit = habits.find((item) => item.id === selectedHabit) || habits[0];
   const deleteButton = action(habit.deleting ? 'Finish deleting' : 'Delete habit', 'habit:delete:' + habit.id, null, 'button danger');
-  const state = habitState(habit, today, today, checks, activity);
-  const usesLinkedLogs = habit.versions.some((version) => version.source !== 'manual');
-  const loading = linkedLoading && usesLinkedLogs;
-  const stats = habitStats(habit, today, checks, activity);
+  const { state, stats } = rows.get(habit.id);
+  const loading = !stats;
   const schedule = scheduleOn(habit, habit.archivedOn || today);
   const pending = habit.versions.at(-1).from > today && !habit.archivedOn;
-  return '<div class="detail-grid habit-layout">' + panel('Your habits', '<ul class="rows habit-rows">' + habits.map((item) => {
-    const current = habitState(item, today, today, checks, activity);
+  return '<div class="detail-grid habit-layout">' + panel('Your habits', streakWarning([...rows.values()]) + '<ul class="rows habit-rows">' + habits.map((item) => {
+    const row = rows.get(item.id);
+    const current = row.state;
     const note = item.deleting ? 'Deletion pending' : item.archivedOn ? 'Archived' : current.status === 'off' ? 'Off today' : habitProgress(current);
-    return '<li><button type="button" class="row-title habit-picker" data-action="habit:view:' + item.id
-      + '" aria-pressed="' + (item.id === habit.id) + '"><strong>' + escape(item.title)
-      + '</strong><small>' + escape(note) + '</small></button></li>';
+    return '<li><button type="button" class="row-title habit-row habit-picker" data-action="habit:view:' + item.id
+      + '" aria-pressed="' + (item.id === habit.id) + '"><span><strong>' + escape(item.title)
+      + '</strong><small>' + escape(note) + '</small></span>' + streakBadge(row) + '</button></li>';
   }).join('') + '</ul>', create) + panel(escape(habit.title),
     habit.deleting ? '<p class="empty">Finish deleting this habit and its check-ins.</p>' + deleteButton
       : '<div class="habit-details"><p>' + (sources[schedule.source] ?? (schedule.source === 'calories' ? 'Calories logged' : 'Protein logged')) + ' · '
     + (schedule.days.length === 7 ? 'Daily' : schedule.days.map((day) => weekdays[day]).join(', '))
     + (pending ? ' · Changes start tomorrow' : '') + '</p>'
     + (!loading && !habit.archivedOn ? streakCard(habit, context, stats, state) : '')
-    + '<dl class="habit-stats">' + [['Best streak', stats.best], ['Completed days', stats.completed]]
+    + '<dl class="habit-stats">' + [['Best streak', stats?.best], ['Completed days', stats?.completed]]
       .map(([label, value]) => '<div><dt>' + label + '</dt><dd>' + (loading ? '…' : value) + '</dd></div>').join('') + '</dl>'
     + (habit.archivedOn ? '<p>Archived</p>' : state.status === 'off' ? '<p>Off today</p>'
       : '<div class="habit-current"><span>' + escape(habitProgress(state)) + '</span>' + habitToggle(habit, today, state) + '</div>')
@@ -649,9 +670,11 @@ function habitsPage() {
 }
 
 function todayPage(entries) {
+  const context = habitContext();
+  const rows = habitSyncError || habitsWaiting() ? [] : habitRows(context);
   return '<div class="hero-grid">' + focusCard() + quickCard() + '</div>' + metrics(entries)
-    + '<div class="detail-grid daily-motivation">' + goalsPanel(true) + todayStreaks() + '</div>'
-    + '<div class="detail-grid"><div class="detail-stack">' + todayHabits() + panel('Activity log', entryRows(entries.slice(0, 6)),
+    + '<div class="detail-grid daily-motivation">' + goalsPanel(true) + todayStreaks(context, rows) + '</div>'
+    + '<div class="detail-grid"><div class="detail-stack">' + todayHabits(context, rows) + panel('Activity log', entryRows(entries.slice(0, 6)),
       action('View history', 'page:history', 'arrow', 'text-button')) + '</div>'
     + '<div class="detail-stack">' + panel('Upcoming tasks', taskRows(tasksOrdered().filter((task) => !task.done).slice(0, 3)),
       action('View all', 'page:tasks', 'arrow', 'text-button')) + chart() + '</div></div>';
@@ -1426,6 +1449,7 @@ root.addEventListener('click', (event) => {
   }
 });
 
+let lastStreakMinute;
 function tick() {
   const today = dateKey();
   if (today !== lastToday) {
@@ -1437,6 +1461,16 @@ function tick() {
     lastHabitDay = todayInIndia;
     watchLinkedEntries();
     render();
+  }
+  const minute = Math.floor(Date.now() / 60000);
+  if (minute !== lastStreakMinute) {
+    lastStreakMinute = minute;
+    const clockLabel = root.querySelector('[data-streak-time]');
+    if (clockLabel) {
+      const { urgent, left } = streakDeadline();
+      clockLabel.textContent = left;
+      clockLabel.closest('.streak-warning').classList.toggle('urgent', urgent);
+    }
   }
   const display = document.querySelector('#timer-display');
   if (display) display.textContent = clock(elapsed(data.timer));
