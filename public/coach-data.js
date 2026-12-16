@@ -1,4 +1,4 @@
-import { buildAnalysis } from './analysis.js';
+import { analysisMetrics, buildAnalysis } from './analysis.js';
 import { dateKey, shiftDay, localInput, stepTotalId } from './model.js';
 import { habitState, habitStats, weekday, weekdays } from './habits.js';
 
@@ -197,4 +197,26 @@ export function reviewedWrites(rows, uid = () => crypto.randomUUID()) {
     }
     return ['entries', entry];
   });
+}
+
+export function localSummary({ period, metrics, habitCompletion, tasksDueInPeriod, goalsDueInPeriod }) {
+  const lines = [
+    'From your logs · ' + period.start + ' to ' + period.end,
+    'Activity logged on ' + period.loggedDays + ' of ' + period.days + ' days.',
+  ];
+  for (const { key, label, unit } of analysisMetrics) {
+    const metric = metrics[key];
+    if (!metric?.logged) continue;
+    const average = ['calories','protein','water'].includes(key);
+    const value = average ? metric.avg : metric.total;
+    const coverage = metric.logged === 1 ? '1 logged day' : metric.logged + ' logged days';
+    lines.push('• ' + label + ' · ' + value.toLocaleString('en-IN') + ' ' + unit +
+      (average ? ' daily average' : ' total') + ' (' + coverage + ')');
+  }
+  const { done, missed } = habitCompletion.selected;
+  if (done + missed) lines.push('• Habits · ' + done + ' completed, ' + missed + ' missed');
+  for (const [name, due] of [['Tasks',tasksDueInPeriod],['Goals',goalsDueInPeriod]]) {
+    if (due.count) lines.push('• ' + name + ' due · ' + due.currentlyDone + ' of ' + due.count + ' marked complete');
+  }
+  return lines.join('\n');
 }

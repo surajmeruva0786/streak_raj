@@ -148,3 +148,69 @@ test('smart log escapes responses and writes the edited total only after approva
   coach.open('log');
   assert.equal(dialog.open,false);
 });
+
+test('30-day Ask Streak summary survives an outage and retries without caching the failure', async t => {
+  const { createCoach, isSummary } = await import('../public/coach.js');
+  const question = 'give me a summary of me';
+  assert.equal(isSummary(question),true);
+  assert.equal(isSummary('log 50 squats and give me a summary'),false);
+  const nodes = {
+    '.coach-content': {}, '.coach-status': {}, '.coach-thread': {}, textarea:{ value:question },
+    '[name=range]': { value:'30 days' },
+  };
+  const dialog = {
+    showModal() { this.open = true; }, close() { this.open = false; },
+    querySelector: key => nodes[key],
+    querySelectorAll: key => key === '.ai-question' ? [{ scrollIntoView() {} }] : [],
+  };
+  const original = globalThis.document;
+  globalThis.document = { querySelector:() => dialog };
+  t.after(() => { globalThis.document = original; });
+  const data = blank();
+  data.entries = [{id:'recent',at:Date.parse(at),kind:'study',title:'OS',seconds:5400}];
+  const coach = createCoach({
+    snapshot:() => ({ day, data, range:0, ready:true, habits:{today:day,checks:new Set(),activity:new Map()} }),
+    active:() => ({ aiEntries:async () => [{id:'older',at:Date.parse('2026-11-16T12:00'),kind:'study',title:'OS',seconds:3600}] }),
+    token:async () => 'test-token',
+  });
+  let attempts = 0;
+  t.mock.method(globalThis,'fetch',async (_url,init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.mode,'summary');
+    assert.equal(body.context.period.days,30);
+    assert.equal(body.context.metrics.study.total,150);
+    assert.equal(body.context.daily,undefined);
+    if (++attempts === 1) return Response.json({error:'Groq timed out.'},{status:504});
+    const response = await call(body,{...valid,uid:'summary'},async (_url,req) => {
+      const payload = JSON.parse(req.body);
+      assert.equal(payload.response_format,undefined);
+      return Response.json({choices:[{message:{content:'Your most studied subject was OS.'}}]});
+    });
+    return Response.json(response.value);
+  });
+  coach.open('ask');
+  const submit = () => dialog.onsubmit({preventDefault(){},target:{id:'ai-ask'}});
+  await submit();
+  assert.match(nodes['.coach-thread'].innerHTML,/150 min total.*2 logged days/);
+  assert.match(nodes['.coach-thread'].innerHTML,/AI unavailable/);
+  dialog.close();
+  nodes.textarea.value = question;
+  coach.open('ask');
+  await submit();
+  assert.match(nodes['.coach-thread'].innerHTML,/most studied subject was OS/);
+  assert.equal(attempts,2);
+});
+
+test('rejected structured requests retry once and keep draft review restrictions', async () => {
+  const formats = [];
+  const response = await call({mode:'study',message:'Plan revision'}, {...valid,uid:'retry'}, async (_url,init) => {
+    formats.push(JSON.parse(init.body).response_format.type);
+    if (formats.length === 1) return new Response('',{status:400});
+    return Response.json({ choices:[{message:{content:JSON.stringify({answer:'Revision',drafts:[{kind:'task',title:'Revise'}]})}}] });
+  });
+  assert.deepEqual(formats,['json_schema','json_object']);
+  assert.equal(response.value.drafts[0].kind,'task');
+  const denied = await call({mode:'ask'}, {...valid,uid:'denied'}, async () => new Response('private data',{status:403}));
+  assert.match(denied.value.error,/permissions/);
+  assert.doesNotMatch(denied.value.error,/private data/);
+});

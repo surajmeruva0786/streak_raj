@@ -1,5 +1,6 @@
 const base = 'https://api.groq.com/openai/v1/';
 const modes = {
+  summary: 'Summarise the selected period using the supplied totals and coverage. Highlight strengths, gaps and one practical next step.',
   ask: 'Answer the question using available evidence. Propose records only if explicitly asked to log or plan.',
   log: 'Extract only explicitly requested or completed activities, tasks, reminders and goals. Ask for missing essentials.',
   food: 'Estimate calories and protein per food with portions in titles. Ask about unclear amounts. Avoid double counting totals.',
@@ -29,6 +30,7 @@ const allowedKinds = {
 };
 export function completion(mode, message, context) {
   const allow = allowedKinds[mode];
+  const plain = mode === 'summary';
   const item = allow && object({ ...draft.properties, kind: { type: 'string', enum: allow } });
   const schema = object(allow ? { answer: string, drafts: { type: 'array', items: item } } : { answer: string });
   const instructions = `You are StreakRaj, a personal tracker coach. ${modes[mode]}
@@ -41,10 +43,10 @@ Local dates YYYY-MM-DDTHH:mm. at is the log time (default selected date at curre
 Future plans are tasks, never completed logs. Steps are a single daily replacement total, never increments. Water in litres. Study in minutes with subject as title.
 Food needs kcal (calories) and protein grams. Strength mode Gym, Calisthenics or Quick set, integer sets and reps per set or hold seconds, weight kg. Use Push-ups or Squats for those titles. Run distance km and minutes.` : ''}`;
   return {
-    model: 'openai/gpt-oss-20b', reasoning_effort: 'low', include_reasoning: false, max_completion_tokens: allow ? 3200 : 1600,
+    model: 'openai/gpt-oss-20b', reasoning_effort: 'low', include_reasoning: false, max_completion_tokens: plain ? 1200 : allow ? 3200 : 1600,
     messages: [{ role: 'system', content: instructions },
       { role: 'user', content: JSON.stringify({ context, request: message }) }],
-    response_format: { type: 'json_schema', json_schema: { name: 'streak_response', strict: true, schema } },
+    ...(plain ? {} : { response_format: { type: 'json_schema', json_schema: { name: 'streak_response', strict: true, schema } } }),
   };
 }
 
@@ -77,7 +79,7 @@ export function handler(authenticate = verify, send = fetch, env = process.env) 
     const { mode, message = '', context = {}, audio, format } = req.body ?? {};
     const voice = mode === 'voice';
     const headers = { Authorization: 'Bearer ' + key };
-    let body;
+    let body, payload;
     if (voice) {
       if (!['webm','mp4','ogg'].includes(format) || typeof audio !== 'string' || !audio.length ||
           audio.length > 4000000 || !/^[a-zA-Z0-9+/]+=*$/.test(audio)) return fail(400, 'Record a shorter voice note.');
@@ -88,24 +90,60 @@ export function handler(authenticate = verify, send = fetch, env = process.env) 
       if (typeof mode !== 'string' || !Object.hasOwn(modes, mode) || typeof message !== 'string' ||
           message.length > 1500 || JSON.stringify(context).length > 14000) return fail(400, 'Shorten your question or select a smaller range.');
       headers['Content-Type'] = 'application/json';
-      body = JSON.stringify(completion(mode, message, context));
+      payload = completion(mode, message, context);
+      body = JSON.stringify(payload);
     }
     if (!takeSlot(user.uid)) return fail(429, 'Please wait a minute before asking again.');
+    const signal = AbortSignal.timeout(45000);
+    const post = () => send(base + (voice ? 'audio/transcriptions' : 'chat/completions'),
+      { method: 'POST', headers, body, signal });
     try {
-      const result = await send(base + (voice ? 'audio/transcriptions' : 'chat/completions'),
-        { method: 'POST', headers, body, signal: AbortSignal.timeout(45000) });
+      let result = await post();
+      // Some schema combinations are rejected before generation. Keep the same
+      // model and allow one simpler attempt within the original timeout.
+      if (payload?.response_format && [400,413,422].includes(result.status)) {
+        const schema = payload.response_format.json_schema.schema;
+        payload.response_format = { type: 'json_object' };
+        payload.messages[0].content += '\nReturn only JSON with a nonempty answer string.' +
+          (allowedKinds[mode] ? ' Include a drafts array using these fields: ' +
+            Object.keys(schema.properties.drafts.items.properties).join(', ') +
+            '. Allowed kinds: ' + allowedKinds[mode].join(', ') + '.' : '');
+        payload.max_completion_tokens = 1600;
+        if (result.status === 413 && context && typeof context === 'object') {
+          const { daily, dailyColumns, recentExercises, ...compact } = context;
+          payload.messages[1].content = JSON.stringify({ context: { ...compact, partial:true }, request:message });
+        }
+        body = JSON.stringify(payload);
+        result = await post();
+      }
       if (result.status === 429) return fail(429, 'Groq usage limit reached. Try later or keep logging manually.');
       if (result.status === 401) return fail(503, 'Check GROQ_API_KEY in Vercel and redeploy.');
-      if (!result.ok) throw new Error();
+      if (result.status === 403) return fail(503, 'Groq denied access. Check model permissions in the Groq console.');
+      if (result.status === 413) return fail(413, 'This period exceeds the model’s request limit. Try 7 days.');
+      if (!result.ok) {
+        // Never forward provider response bodies, which can include personal logs.
+        const error = await result.json().catch(() => null);
+        const code = error?.error?.code;
+        if (['model_decommissioned','model_not_found'].includes(code))
+          return fail(503, 'The configured model is unavailable. Check Groq model access.');
+        return fail(502, 'Groq returned HTTP ' + result.status + '. ' +
+          (result.status >= 500 ? 'Please try again later.' : 'The request was rejected.'));
+      }
       const json = await result.json();
-      const reply = voice ? { answer: json.text } : JSON.parse(json.choices[0].message.content);
+      const choice = json.choices?.[0];
+      if (!voice && choice?.finish_reason === 'length')
+        return fail(502, 'Groq stopped before completing the answer. Try asking for fewer details.');
+      const content = choice?.message?.content;
+      const reply = voice ? { answer: json.text } : mode === 'summary' ? { answer: content } : JSON.parse(content);
       if (typeof reply?.answer !== 'string' || !reply.answer.trim()) throw new Error();
       const drafts = allowedKinds[mode] && Array.isArray(reply.drafts) ? reply.drafts : [];
       if (drafts.some(item => !allowedKinds[mode].includes(item?.kind))) throw new Error();
       if (drafts.length > 10) return fail(422, 'Ask for up to ten items at once.');
       return res.status(200).json({ answer: reply.answer, drafts });
-    } catch {
-      return fail(502, 'Groq could not finish this request. Try a shorter request, or log manually.');
+    } catch (error) {
+      if (signal.aborted || error.name === 'TimeoutError') return fail(504, 'Groq timed out. Try again shortly.');
+      return fail(502, error instanceof TypeError ? 'Could not reach Groq. Try again shortly.'
+        : 'Groq returned an incomplete response. Please try again.');
     }
   };
 }

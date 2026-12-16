@@ -1,5 +1,5 @@
 import { dateKey, localInput, shiftDay } from './model.js';
-import { contextFor, fields, reviewedWrites } from './coach-data.js';
+import { contextFor, fields, reviewedWrites, localSummary } from './coach-data.js';
 
 const modes = {
   ask: ['Ask Streak', 'Which habit needs attention this week?'],
@@ -54,6 +54,11 @@ function preview(row, index, selected) {
     + '</label></legend><div class="field-pair">' + fields[kind].map(key => input(key, labels[key] || key[0].toUpperCase() + key.slice(1),
       types[key] || 'number', values[key] ?? (['weight','hold','reps'].includes(key) ? 0 : ''), ['subject','due','remind','nextStep'].includes(key))).join('')
     + '</div></fieldset>';
+}
+
+export function isSummary(message) {
+  return /\b(summary|summari[sz]e|overview|recap)\b/i.test(message)
+    && !/\b(add|create|record|log|save|schedule|remind|set|update)\b/i.test(message);
 }
 
 export function createCoach({ snapshot, active, token, notify, refresh, startStudy }) {
@@ -146,7 +151,7 @@ export function createCoach({ snapshot, active, token, notify, refresh, startStu
         '<div class="coach-thread"></div><form id="ai-ask" class="form-fields">' +
         (hasRange ? '<label>Period ending ' + esc(end) + '<select name="range">' +
           options(['7 days','30 days','Month to date'],period + ' days') + '</select></label>' : '<small>Selected date · ' + esc(end) + '</small>') +
-        (mode === 'ask' ? '<div class="ai-actions ai-examples">' + button('example-focus','Plan today') + button('example-habit','Review streaks') + button('example-log','Log activity') + '</div>' : '') +
+        (mode === 'ask' ? '<div class="ai-actions ai-examples">' + button('example-summary','Summarise me') + button('example-focus','Plan today') + button('example-habit','Review streaks') + button('example-log','Log activity') + '</div>' : '') +
         '<textarea aria-label="Message to Streak" maxlength="1500" rows="3" placeholder="' + esc(modes[mode][1]) + '"></textarea>' +
         '<div class="ai-actions">' + button('voice','Record voice') + '<button class="button primary" type="submit">' +
         (['food','log'].includes(mode) ? 'Preview entries' : 'Ask Streak') + '</button></div></form>' +
@@ -171,11 +176,26 @@ export function createCoach({ snapshot, active, token, notify, refresh, startStu
       const context = contextFor({ mode, data, end, range, preferences:prefs, habits:state.habits, goal });
       if (history.length) context.history = history.slice(-2).map(h => [h.question.slice(0,300),h.answer.slice(0,650)]);
       const question = message || modes[mode][1];
+      const summary = mode === 'ask' && isSummary(question);
+      if (summary) {
+        // Keep aggregate metrics for every selected day, skip the raw chart matrix.
+        delete context.daily;
+        delete context.dailyColumns;
+      }
       const cacheKey = JSON.stringify([mode,question,{ ...context, now:context.now.slice(0,13) }]);
-      const reuse = ['brief','report','insights','habits','training','meals'].includes(mode);
-      const result = reuse && cache.get(cacheKey) || await request({ mode, message:question, context });
+      const reuse = summary || ['brief','report','insights','habits','training','meals'].includes(mode);
+      let result = reuse && cache.get(cacheKey);
+      if (!result) {
+        try {
+          result = await request({ mode:summary ? 'summary' : mode, message:question, context });
+        } catch (error) {
+          if (!live()) return;
+          if (!summary || !on()) throw error;
+          result = { answer: localSummary(context) + '\n\nAI unavailable · ' + error.message, local:true };
+        }
+      }
       if (!live()) return;
-      if (reuse) {
+      if (reuse && !result.local) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value);
         cache.set(cacheKey,result);
       }
@@ -254,7 +274,7 @@ export function createCoach({ snapshot, active, token, notify, refresh, startStu
       if (busy || recording && key !== 'voice') return;
       if (key?.startsWith('example-')) {
         const box = q('textarea');
-        box.value = { 'example-focus':modes.brief[1], 'example-habit':modes.habits[1], 'example-log':'Please log ' }[key];
+        box.value = { 'example-summary':'Give me a summary of my progress.', 'example-focus':modes.brief[1], 'example-habit':modes.habits[1], 'example-log':'Please log ' }[key];
         box.focus();
       }
       if (key === 'voice') voice(control);
