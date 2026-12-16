@@ -25,12 +25,12 @@ for (const { email, displayName, accountId } of [
       const build = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: fixture, encoding: 'utf8', env: {
         ...process.env, FIREBASE_API_KEY: 'web-key', FIREBASE_AUTH_DOMAIN: 'example.test',
         FIREBASE_PROJECT_ID: 'test-project', FIREBASE_APP_ID: 'test-app',
-        FIREBASE_ADMIN_CREDENTIALS: 'server-only-value', STREAKRAJ_RAJ_EMAIL: 'bootstrap-only-value',
+        GROQ_API_KEY: 'groq-test-only', FIREBASE_ADMIN_CREDENTIALS: 'server-only-value', STREAKRAJ_RAJ_EMAIL: 'bootstrap-only-value',
       } });
       assert.equal(build.status, 0, build.stderr);
       const config = readFileSync(join(fixture, 'dist', 'config.js'), 'utf8');
       assert.match(config, /test-project/);
-      assert.doesNotMatch(config, /server-only-value|bootstrap-only-value/);
+      assert.doesNotMatch(config, /groq-test-only|server-only-value|bootstrap-only-value/);
 
       const firestoreCalls = [];
       const links = {
@@ -153,6 +153,8 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /Read for ten minutes[\s\S]*scheduled day in a row/);
       assert.match(root.innerHTML, /data-action="entry:steps"/);
       assert.match(root.innerHTML, /4,250/);
+      assert.match(root.innerHTML, /data-ai="ask"/);
+      assert.match(root.innerHTML, /data-ai="brief"/);
       assert.match(root.innerHTML, /Push-ups<\/div><div class="metric-value">10 <em>reps<\/em>/);
       assert.match(root.innerHTML, /Squats<\/div><div class="metric-value">24 <em>reps<\/em>/);
       assert.doesNotMatch(root.innerHTML, /Training<\/div><div class="metric-value">/);
@@ -182,7 +184,9 @@ for (const { email, displayName, accountId } of [
         [6300, 6000, 0].map((count) => [stepTotalId(dateKey()), count]));
       goTo('goals');
       assert.match(root.innerHTML, /Your goals[\s\S]*Review paging[\s\S]*Mark complete/);
+      assert.match(root.innerHTML, /data-ai="goal"/);
       goTo('settings');
+      assert.match(root.innerHTML, /AI preferences/);
       assert.match(root.innerHTML, /1,900 kcal[\s\S]*10,000 steps · 10 push-ups · 10 squats/);
       dashboardClick({ target: { closest: () => ({ dataset: { action: 'goals' } }) } });
       for (const [name, value] of [['steps', 10000], ['pushUps', 10], ['squats', 10]]) {
@@ -204,6 +208,7 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /24 <em>reps<\/em><\/div><div class="metric-sub">Goal 30/);
       assert.match(root.innerHTML, /Goal 12,500/);
       goTo('analysis');
+      assert.match(root.innerHTML, /data-ai="report"/);
       assert.match(root.innerHTML, /Activity trends[\s\S]*Day breakdown[\s\S]*Deadlines in this period/);
       dashboardClick({ target: { closest: () => ({ dataset: { action: 'analysis:metric:squats' } }) } });
       assert.match(root.innerHTML, /Squats by day/);

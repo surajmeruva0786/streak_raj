@@ -25,7 +25,7 @@ service cloud.firestore {
 
     function canRead(collection, id) {
       return collection in ['entries', 'tasks', 'habits', 'habitChecks', 'personalGoals']
-        || (collection == 'settings' && id in ['timer', 'goals']);
+        || (collection == 'settings' && id in ['timer', 'goals', 'ai', 'reports']);
     }
 
     function validHabit(id) {
@@ -49,7 +49,7 @@ service cloud.firestore {
 
     function validRecord(uid, collection, id) {
       let incoming = request.resource.data;
-      return (collection == 'settings' && id in ['timer', 'goals'])
+      return (collection == 'settings' && id in ['timer', 'goals', 'ai', 'reports'])
         || (collection == 'tasks' && incoming.id == id)
         || (collection == 'personalGoals' && validGoal(id))
         || (collection == 'entries' && incoming.id == id && incoming.at is number
@@ -85,7 +85,7 @@ service cloud.firestore {
 
     function canDelete(collection, id) {
       return collection in ['entries', 'tasks', 'habitChecks', 'personalGoals']
-        || (collection == 'settings' && id in ['timer', 'goals'])
+        || (collection == 'settings' && id in ['timer', 'goals', 'ai', 'reports'])
         || (collection == 'habits' && resource.data.get('deleting', false) == true);
     }
 

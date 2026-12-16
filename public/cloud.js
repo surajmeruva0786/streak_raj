@@ -24,6 +24,13 @@ export async function connect(config) {
       return auth.onIdTokenChanged(session, callback, onError);
     },
     signIn: () => auth.signInWithPopup(session, google),
+    async aiToken(email) {
+      const user = session.currentUser;
+      if (!user || user.email?.toLowerCase() !== email.toLowerCase()) throw new Error('Sign in again.');
+      const token = await user.getIdToken();
+      if (session.currentUser !== user) throw new Error('Account changed.');
+      return token;
+    },
     signOut: () => auth.signOut(session),
     async getLinkedAccount(email) {
       const snapshot = await firestore.getDocFromServer(firestore.doc(db, 'googleAccess', email));
@@ -50,10 +57,30 @@ export async function connect(config) {
           return firestore.onSnapshot(query, { includeMetadataChanges: true },
             (snapshot) => callback(values(snapshot), snapshot.metadata), onWatchError);
         },
-        watchValue(id, callback) {
+        watchValue(id, callback, onWatchError = onError) {
           return firestore.onSnapshot(ref('settings', id), (snapshot) => {
             callback(snapshot.data()?.value);
-          }, onError);
+          }, onWatchError);
+        },
+        async aiEntries(start, end) {
+          return values(await firestore.getDocsFromServer(firestore.query(collection('entries'),
+            firestore.where('at', '>=', start), firestore.where('at', '<', end))));
+        },
+        async approve(writes) {
+          const batch = firestore.writeBatch(db);
+          for (const [type, item] of writes) batch.set(ref(type, item.id), item);
+          await batch.commit();
+        },
+        savePreferences: value => firestore.setDoc(ref('settings', 'ai'), { value }),
+        async reports() {
+          return (await firestore.getDocFromServer(ref('settings', 'reports'))).data()?.value ?? [];
+        },
+        saveReport(report) {
+          const target = ref('settings', 'reports');
+          return firestore.runTransaction(db, async tx => {
+            const items = (await tx.get(target)).data()?.value ?? [];
+            tx.set(target, { value: [report, ...items.filter(r => r.id !== report.id)].slice(0,24) });
+          });
         },
         put: (type, item) => firestore.setDoc(ref(type, item.id), item),
         update: (type, id, values) => firestore.updateDoc(ref(type, id), values),

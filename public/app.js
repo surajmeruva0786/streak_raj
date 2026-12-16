@@ -1,3 +1,4 @@
+import { createCoach } from './coach.js';
 import { analysisHabits, analysisMetrics, buildAnalysis } from './analysis.js';
 import { focusGoal, goalDeadline, goalEncouragement, goalOrder, readGoal } from './goals.js';
 import { icon } from './icons.js';
@@ -53,6 +54,15 @@ let analysisMetric = 'study';
 let analysisDay;
 let analysisReady = false;
 let entryWatchVersion = 0;
+const coach = createCoach({
+  snapshot: () => ({
+    data, day, range: page === 'analysis' ? analysisRange : 0, habits: habitContext(),
+    ready: syncStatus === 'Firestore connected' && !syncError && !habitSyncError && !linkedLoading
+      && !habitsWaiting() && goalsLoaded && (page !== 'analysis' || analysisReady),
+  }),
+  active: activeAccount, token: () => cloud.aiToken(account.email),
+  notify, refresh: render, startStudy: studyForm,
+});
 
 const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
@@ -218,6 +228,8 @@ function startSync() {
       render();
     })),
     remote.watch('tasks', onlyCurrent((tasks) => { data.tasks = tasks; render(); })),
+    remote.watchValue('ai', onlyCurrent(value => { coach.setPreferences(value); render(); }),
+      onlyCurrent(() => { coach.setPreferences(null, 'Publish the latest Firestore rules to sync AI preferences and reports.'); render(); })),
     remote.watchValue('timer', onlyCurrent((value) => { data.timer = value ?? null; render(); })),
     remote.watchValue('goals', onlyCurrent((value) => { data.goals = normalizeGoals(value); render(); })),
     ...['habits', 'habitChecks'].map((type) => remote.watch(type, onlyCurrent((items) => {
@@ -410,6 +422,7 @@ function goalCard(goal, today, compact = false) {
     + (goal.nextStep && goal.progress < 100 ? '<p class="goal-step"><strong>Next step</strong> ' + escape(goal.nextStep) + '</p>' : '')
     + (compact ? '<p class="goal-encouragement">' + goalEncouragement(goal, today) + '</p>' : '')
     + '<div class="goal-actions">' + action('Edit progress', 'goal:edit:' + goal.id, 'edit', 'button')
+    + (!compact && coach.on() && goal.progress < 100 ? '<button type="button" class="button" data-ai="goal" data-goal="' + escape(goal.id) + '">✦ AI breakdown</button>' : '')
     + (compact ? '' : action('Delete', 'goal:delete:' + goal.id, null, 'text-button'))
     + (goal.progress < 100 && !compact ? action('Mark complete', 'goal:complete:' + goal.id, 'check', 'button primary') : '')
     + '</div></article>';
@@ -837,8 +850,9 @@ function render() {
     + '</div>' + (page !== 'settings' && (syncError || !remote)
       ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Connecting to your account…')
         + '</span>' + action('Sync settings', 'page:settings', null, 'text-button') + '</div>' : '')
+    + coach.strip(page, day, data)
     + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
-    + '</main></div>';
+    + '</main></div>' + coach.launcher();
 }
 
 function openForm(title, body, save, { removeItem, startTask, submit = 'Save', destructive = false } = {}) {
@@ -1310,6 +1324,8 @@ function showDueReminders() {
 
 root.addEventListener('click', (event) => {
   if (session !== account) return;
+  const control = event.target.closest('[data-ai]');
+  if (control?.dataset.ai) return coach.open(control.dataset.ai, control.dataset.goal);
   const command = event.target.closest('[data-action]')?.dataset.action;
   if (!command) return;
   const [type, key, detail] = command.split(':');
@@ -1398,11 +1414,13 @@ root.addEventListener('click', (event) => {
     openForm('Quick add', '<div class="quick-menu">'
       + action('Study session', 'choose:study', 'study') + action('Exercise', 'choose:training', 'training')
       + action('Food', 'choose:food', 'food') + action('Task', 'choose:tasks', 'tasks')
-      + action('Water', 'choose:water', 'water') + action('Steps', 'choose:steps', 'steps') + '</div>', null);
+      + action('Water', 'choose:water', 'water') + action('Steps', 'choose:steps', 'steps')
+      + (coach.on() ? action('Smart log', 'choose:log', null) : '') + '</div>', null);
     editor.querySelector('.form-actions').hidden = true;
     editor.querySelector('.quick-menu').onclick = (event) => {
       const kind = event.target.closest('button')?.dataset.action.split(':')[1];
-      if (kind === 'tasks') taskForm();
+      if (kind === 'log') { editor.close(); coach.open('log'); }
+      else if (kind === 'tasks') taskForm();
       else if (kind) entryForm(kind);
     };
   }

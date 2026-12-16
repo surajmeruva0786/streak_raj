@@ -46,6 +46,8 @@ function showLogin(status, connection) {
 
 function clearDashboard() {
   clearSession();
+  document.querySelector('#coach')?.close();
+  document.querySelector('#coach')?.replaceChildren();
   root.replaceChildren();
   document.querySelector('#editor')?.close();
   document.querySelector('#editor')?.replaceChildren();
