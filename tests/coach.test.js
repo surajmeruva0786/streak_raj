@@ -200,3 +200,32 @@ test('rejected structured requests retry once and keep draft review restrictions
   assert.match(denied.value.error,/permissions/);
   assert.doesNotMatch(denied.value.error,/private data/);
 });
+
+test('Ask retries empty text once without exposing private reasoning', async () => {
+  let attempts = 0;
+  const response = await call({mode:'ask',message:'hi'}, {...valid,uid:'greet'}, async (_,init) => {
+    const payload = JSON.parse(init.body);
+    assert.match(payload.messages[0].content,/Reply to a greeting/);
+    return Response.json({choices:[{finish_reason:'stop',message:{
+      content:++attempts === 1 ? '   ' : 'Hi!', reasoning:'private',
+    }}]});
+  });
+  assert.equal(attempts,2);
+  assert.deepEqual(response.value,{answer:'Hi!',drafts:[]});
+});
+
+test('Ask limits retries and distinguishes empty, malformed and filtered responses', async () => {
+  for (const [send, expected, count] of [
+    [()=>Response.json({choices:[{message:{content:null}}]}),/no answer/,2],
+    [()=>new Response('invalid'),/unreadable/,2],
+    [()=>Response.json({choices:[{finish_reason:'content_filter'}]}),/declined/,1],
+  ]) {
+    let attempts = 0;
+    const response = await call({mode:'ask',message:'hi'},{...valid,uid:'empty'},async () => {
+      attempts++;
+      return send();
+    });
+    assert.equal(attempts,count);
+    assert.match(response.value.error,expected);
+  }
+});

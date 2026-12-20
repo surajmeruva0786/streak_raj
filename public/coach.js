@@ -43,22 +43,25 @@ export function createCoach({ snapshot, active, token }) {
       input.readOnly = true;
       thread.textContent = 'Thinking…';
       try {
-        const state = snapshot();
-        if (!state.ready) throw Error('Wait for your tracker to sync, then try again.');
-        const end = state.day;
-        const range = /\b(month|30 days)\b/i.test(message) || (isSummary(message) && !/\b(today|week|7 days)\b/i.test(message)) ? 30 : 7;
-        const data = { ...state.data };
-        const start = shiftDay(end,1-2*range);
-        const loaded = shiftDay(end,1-state.loadedDays);
-        if (start < loaded) {
-          const prior = await active().aiEntries(Date.parse(start+'T00:00'), Date.parse(loaded+'T00:00'));
-          data.entries = [...prior,...data.entries];
-        }
-        if (signal.aborted) return;
-        const context = contextFor({ mode:'ask', data, end, range, preferences:prefs, habits:state.habits });
-        context.history = history.slice(-2);
         const summary = isSummary(message);
-        if (summary) { delete context.daily; delete context.dailyColumns; }
+        let context = {};
+        if (!/^(hi|hello|hey|hiya|namaste)[!?.\s]*$/i.test(message)) {
+          const state = snapshot();
+          if (!state.ready) throw Error('Wait for your tracker to sync, then try again.');
+          const end = state.day;
+          const range = /\b(month|30 days)\b/i.test(message) || (isSummary(message) && !/\b(today|week|7 days)\b/i.test(message)) ? 30 : 7;
+          const data = { ...state.data };
+          const start = shiftDay(end,1-2*range);
+          const loaded = shiftDay(end,1-state.loadedDays);
+          if (start < loaded) {
+            const prior = await active().aiEntries(Date.parse(start+'T00:00'), Date.parse(loaded+'T00:00'));
+            data.entries = [...prior,...data.entries];
+          }
+          if (signal.aborted) return;
+          context = contextFor({ mode:'ask', data, end, range, preferences:prefs, habits:state.habits });
+          context.history = history.slice(-2);
+          if (summary) { delete context.daily; delete context.dailyColumns; }
+        }
         let answer;
         try {
           const response = await fetch('/api/ai', { method:'POST', signal,
