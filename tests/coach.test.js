@@ -107,7 +107,7 @@ test('voice returns only editable transcript and rate windows are per user', asy
 
 test('one read-only assistant displays literal text, ignores drafts and supports follow-ups', async t => {
   const { createCoach } = await import('../public/coach.js');
-  const nodes = { '.coach-thread':{}, '.send':{}, textarea:{ value:'How many steps?' } };
+  const nodes = { '.coach-thread':{}, '.send':{}, textarea:{ style:{}, value:'How many steps?' } };
   const dialog = { showModal(){ this.open=true; }, close(){ this.open=false; }, querySelector:key => nodes[key] };
   const original = globalThis.document;
   globalThis.document = {querySelector:() => dialog};
@@ -141,7 +141,7 @@ test('30-day Ask Streak summary survives an outage and retries without caching t
   assert.equal(isSummary(question),true);
   assert.equal(isSummary('log 50 squats and give me a summary'),false);
   const nodes = {
-    '.send': {}, '.coach-thread': {}, textarea:{ value:question },
+    '.send': {}, '.coach-thread': {}, textarea:{ style:{}, value:question },
     '[name=range]': { value:'30 days' },
   };
   const dialog = {
@@ -228,4 +228,42 @@ test('Ask limits retries and distinguishes empty, malformed and filtered respons
     assert.equal(attempts,count);
     assert.match(response.value.error,expected);
   }
+});
+
+test('composer grows, shows progress, resets for follow-ups and preserves text on error', async t => {
+  const { createCoach } = await import('../public/coach.js');
+  const input = { style:{}, value:'', scrollHeight:28 };
+  const send = {}, thread = {};
+  const nodes = { textarea:input, '.send':send, '.coach-thread':thread };
+  const dialog = { querySelector:key=>nodes[key], showModal(){this.open=true;} };
+  const original = globalThis.document;
+  globalThis.document = {querySelector:()=>dialog};
+  t.after(()=>{globalThis.document=original;});
+  let attempt = 0;
+  t.mock.method(globalThis,'fetch',async () => ++attempt === 1
+    ? Response.json({answer:'Hello!'}) : Response.json({error:'Try again.'},{status:503}));
+  createCoach({token:async()=>'test'}).open();
+  assert.equal(send.hidden,true);
+  input.value = 'Hi';
+  input.scrollHeight = 56;
+  input.oninput();
+  assert.equal(input.style.height,'56px');
+  assert.equal(send.hidden,false);
+  const submit = () => dialog.onsubmit({preventDefault(){}});
+  const pending = submit();
+  assert.equal(send.disabled,true);
+  assert.match(thread.className,/pending/);
+  input.scrollHeight = 28;
+  await pending;
+  assert.equal(input.placeholder,'Ask a follow-up');
+  assert.equal(input.style.height,'28px');
+  assert.equal(send.hidden,true);
+  assert.equal(thread.textContent,'Hello!');
+  input.value = 'Hey';
+  input.oninput();
+  await submit();
+  assert.match(thread.className,/failed/);
+  assert.equal(input.value,'Hey');
+  assert.equal(send.disabled,false);
+  assert.equal(send.hidden,false);
 });

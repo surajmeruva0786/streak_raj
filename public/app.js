@@ -1347,7 +1347,7 @@ root.addEventListener('click', (event) => {
   if (control?.dataset.ai) {
     if (coach.on()) return coach.open();
     const reason = aiSyncFailed ? 'Your AI preference could not sync. You can enable AI in this tab until reload.' : 'AI is turned off for your account.';
-    return openForm('Ask Streak', '<p>' + reason + '</p><p>Groq receives your question and recent tracker summaries only when you ask.</p>',
+    return openForm('Ask Streak', '<p class="coach-consent">' + reason + '</p><p>Groq receives your question and recent tracker summaries only when you ask.</p>',
       async () => { await toggleAI(); coach.open(); },
       { submit: aiSyncFailed ? 'Enable for this tab' : 'Turn AI on' });
   }

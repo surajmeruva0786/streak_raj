@@ -18,17 +18,28 @@ export function createCoach({ snapshot, active, token }) {
     controller = new AbortController();
     const { signal } = controller;
     const history = [];
-    dialog.innerHTML = '<div class="coach-thread" role="status"></div><form>' +
-      '<span aria-hidden="true">✦</span><textarea rows="1" required maxlength="1500" autofocus aria-label="Ask Streak" placeholder="Ask Streak…"></textarea>' +
-      '<button aria-label="Send question" class="send">↑</button>' +
-      '<button type="button" class="icon-button" aria-label="Close">' + icon('close') + '</button></form>';
+    dialog.innerHTML = '<div class="coach-thread" role="status" aria-atomic="true"></div><form>' +
+      '<svg class="coach-star" aria-hidden="true" viewBox="0 0 32 32">' +
+      '<defs><linearGradient id="streak-light" x2="1" y2="1"><stop stop-color="#83eaff"/>' +
+      '<stop offset=".48" stop-color="#d5beff"/><stop offset="1" stop-color="#ffafab"/></linearGradient></defs>' +
+      '<path fill="url(#streak-light)" d="M15 2C17 12 19 14 29 16C19 18 17 20 15 30C13 20 11 18 1 16C11 14 13 12 15 2Z"/>' +
+      '<path fill="#fff" d="M26 1Q26.5 5.5 31 6Q26.5 6.5 26 11Q25.5 6.5 21 6Q25.5 5.5 26 1"/></svg>' +
+      '<textarea rows="1" required maxlength="1500" autofocus aria-label="Ask Streak" placeholder="Ask Streak"></textarea>' +
+      '<button type="submit" aria-label="Send question" class="send">' + icon('arrow',22) + '</button>' +
+      '<button type="button" class="coach-close" aria-label="Close">' + icon('close',19) + '</button></form>';
     const input = dialog.querySelector('textarea');
     const thread = dialog.querySelector('.coach-thread');
     const send = dialog.querySelector('.send');
     dialog.onclick = e => {
-      if (e.target === dialog || e.target.closest('.icon-button')) dialog.close();
+      if (e.target === dialog || e.target.closest('.coach-close')) dialog.close();
     };
     dialog.onclose = () => controller.abort();
+    input.oninput = () => {
+      input.style.height = 'auto';
+      input.style.height = input.scrollHeight + 'px';
+      send.hidden = !input.value.trim();
+    };
+    send.hidden = true;
     input.onkeydown = event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -41,6 +52,7 @@ export function createCoach({ snapshot, active, token }) {
       if (!message || send.disabled) return;
       send.disabled = true;
       input.readOnly = true;
+      thread.className = 'coach-thread pending';
       thread.textContent = 'Thinking…';
       try {
         const summary = isSummary(message);
@@ -76,12 +88,17 @@ export function createCoach({ snapshot, active, token }) {
         }
         if (signal.aborted) return;
         history.push([message.slice(0,300),answer.slice(0,650)]);
+        thread.className = 'coach-thread';
         thread.textContent = answer;
         thread.scrollTop = 0;
         input.value = '';
-        input.placeholder = 'Ask a follow-up…';
+        input.placeholder = 'Ask a follow-up';
+        input.oninput();
       } catch (error) {
-        if (!signal.aborted) thread.textContent = error.message;
+        if (!signal.aborted) {
+          thread.className = 'coach-thread failed';
+          thread.textContent = error.message;
+        }
       } finally {
         send.disabled = input.readOnly = false;
       }
