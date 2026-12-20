@@ -55,6 +55,7 @@ let analysisRange = 7;
 let analysisMetric = 'study';
 let analysisDay;
 let analysisReady = false;
+let aiSyncFailed = false;
 let entryWatchVersion = 0;
 const coach = createCoach({
   snapshot: () => ({
@@ -230,8 +231,8 @@ function startSync() {
       render();
     })),
     remote.watch('tasks', onlyCurrent((tasks) => { data.tasks = tasks; render(); showDueReminders(); })),
-    remote.watchValue('ai', onlyCurrent(value => { coach.setPreferences(value); render(); }),
-      onlyCurrent(() => { coach.setPreferences({ enabled:'Off' }); render(); })),
+    remote.watchValue('ai', onlyCurrent(value => { aiSyncFailed = false; coach.setPreferences(value); render(); }),
+      onlyCurrent(() => { aiSyncFailed = true; coach.setPreferences({ enabled:'Off' }); render(); })),
     remote.watchValue('timer', onlyCurrent((value) => { data.timer = value ?? null; render(); })),
     remote.watchValue('goals', onlyCurrent((value) => { data.goals = normalizeGoals(value); render(); })),
     ...['habits', 'habitChecks'].map((type) => remote.watch(type, onlyCurrent((items) => {
@@ -309,6 +310,7 @@ function toolbar() {
     + iconButton('Previous day', 'date:prev', 'left') + action(today ? 'Today' : shortDate(dayDate(day)), 'date:today', 'calendar', 'date-current', 'title="Jump to today"')
     + (page === 'analysis' && today ? '<span class="icon-button" aria-hidden="true">' + icon('right', 17) + '</span>'
       : iconButton('Next day', 'date:next', 'right')) + '</div>')
+    + coach.launcher()
     + action('Quick add', 'add', 'plus', 'button primary quick-add', 'aria-label="Quick add"')
     + action('Sign out', 'account:sign-out', null) + '</div></header>';
 }
@@ -862,6 +864,7 @@ function settingsPage() {
     + number(data.goals.squats) + ' squats</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
     + panel('Account', '<p>Signed in as <strong>' + escape(account.email) + '</strong></p>')
     + panel('Ask Streak', '<p>Questions and recent tracker summaries go to Groq only when you ask.</p>'
+      + (aiSyncFailed ? '<p>AI settings could not sync. Changes apply to this tab until reload.</p>' : '')
       + action(coach.on() ? 'Turn AI off' : 'Turn AI on', 'toggle-ai', null))
     + panel('Sync', '<p>' + syncStatus + '</p>'
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
@@ -885,7 +888,7 @@ function render() {
       ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Connecting to your account…')
         + '</span>' + action('Sync settings', 'page:settings', null, 'text-button') + '</div>' : '')
     + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
-    + '</main></div>' + coach.launcher();
+    + '</main></div>';
 }
 
 function openForm(title, body, save, { removeItem, startTask, submit = 'Save', destructive = false } = {}) {
@@ -1331,10 +1334,23 @@ function showDueReminders() {
   }
 }
 
+async function toggleAI() {
+  const next = coach.toggled();
+  if (!aiSyncFailed) await activeAccount().savePreferences(next);
+  coach.setPreferences(next);
+  render();
+}
+
 root.addEventListener('click', (event) => {
   if (session !== account) return;
   const control = event.target.closest('[data-ai]');
-  if (control?.dataset.ai) return coach.open();
+  if (control?.dataset.ai) {
+    if (coach.on()) return coach.open();
+    const reason = aiSyncFailed ? 'Your AI preference could not sync. You can enable AI in this tab until reload.' : 'AI is turned off for your account.';
+    return openForm('Ask Streak', '<p>' + reason + '</p><p>Groq receives your question and recent tracker summaries only when you ask.</p>',
+      async () => { await toggleAI(); coach.open(); },
+      { submit: aiSyncFailed ? 'Enable for this tab' : 'Turn AI on' });
+  }
   const command = event.target.closest('[data-action]')?.dataset.action;
   if (!command) return;
   const [type, key, detail] = command.split(':');
@@ -1416,7 +1432,7 @@ root.addEventListener('click', (event) => {
       notify(entry.title + ' · ' + entry.reps + ' reps logged', () => remove('entries', entry.id));
     });
   }
-  if (type === 'toggle-ai') return safe(() => activeAccount().savePreferences(coach.toggled()));
+  if (type === 'toggle-ai') return safe(toggleAI);
   if (type === 'goals') goalForm();
   if (type === 'export') safe(exportData);
   if (type === 'notifications') return alerts.update(key);

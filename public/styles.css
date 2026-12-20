@@ -441,8 +441,8 @@ button.habit-day:hover { border-color: var(--purple); }
 /* Ask Streak */
 .workspace main { padding-bottom: 92px; }
 .coach-launch {
-  position: fixed; z-index: 3; right: 22px; bottom: calc(20px + env(safe-area-inset-bottom));
-  border-radius: 28px; border: 1px solid #ffffff50; padding: 13px 19px; color: white;
+  white-space: nowrap;
+  border-radius: 10px; border: 1px solid #ffffff50; padding: 9px 14px; color: white;
   background: linear-gradient(115deg,#382562,#6742c2); font-size: 14px; font-weight: 700;
   box-shadow: 0 5px 16px #27184632;
 }
@@ -493,6 +493,9 @@ button.habit-day:hover { border-color: var(--purple); }
 .set-line .icon-button { font-size:20px; width:32px; }
 .set-head { font-weight:650; }
 .add-set { width:100%; }
+@media (max-width: 960px) {
+  .coach-launch { position: fixed; z-index: 5; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); padding: 13px 18px; border-radius: 26px; }
+}
 @media(max-width:500px) {
   dialog form { padding:14px; }
   .form-fields .set-line input { padding:0 5px; font-size:16px; }

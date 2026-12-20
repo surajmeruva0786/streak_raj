@@ -87,7 +87,7 @@ export function createCoach({ snapshot, active, token }) {
   }
   return {
     open, on,
-    launcher: () => on() ? '<button type="button" class="coach-launch" data-ai="ask" aria-label="Ask Streak">✦ Ask</button>' : '',
+    launcher: () => '<button type="button" class="coach-launch" data-ai="ask" aria-haspopup="dialog">✦ Ask AI</button>',
     setPreferences(value) {
       prefs = value || {};
       if (!on() && dialog.open) dialog.close();

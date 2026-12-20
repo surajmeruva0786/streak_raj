@@ -129,7 +129,9 @@ test('one read-only assistant displays literal text, ignores drafts and supports
   assert.equal(body.context.history[0][0],'How many steps?');
   assert.equal(completion('ask','question',{}).response_format,undefined);
   coach.setPreferences({enabled:'Off'});
-  assert.equal(coach.launcher(),'');
+  assert.match(coach.launcher(),/✦ Ask AI/);
+  coach.open();
+  assert.equal(coach.on(),false);
   assert.equal(dialog.open,false);
 });
 

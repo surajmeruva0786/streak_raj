@@ -82,7 +82,7 @@ for (const { email, displayName, accountId } of [
       ];
       const priorGoals = { minutes: 210, calories: 1900, protein: 80, water: 3 };
       let deliverEntries;
-      let deliverGoals;
+      let deliverGoals, failAI, deliverAI;
       const stepWrites = [];
       const goalWrites = [];
       const collections = {
@@ -108,7 +108,8 @@ for (const { email, displayName, accountId } of [
               deliverEntries([...steps, ...exercises, entry], { fromCache: false });
             },
             watch(type, cb) { cb(collections[type] ?? []); return () => {}; },
-            watchValue(key, cb) {
+            watchValue(key, cb, error) {
+              if (key === 'ai') { failAI = error; deliverAI = cb; }
               if (key === 'goals') { deliverGoals = cb; cb(priorGoals); }
               return () => {};
             },
@@ -153,7 +154,15 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /Read for ten minutes[\s\S]*scheduled day in a row/);
       assert.match(root.innerHTML, /data-action="entry:steps"/);
       assert.match(root.innerHTML, /4,250/);
+      assert.match(root.innerHTML, /data-ai="ask"[^>]*>✦ Ask AI<.*Quick add/);
+      failAI();
       assert.match(root.innerHTML, /data-ai="ask"/);
+      dashboardClick({ target:{ closest:()=>({dataset:{ai:'ask'}}) } });
+      assert.match(editor.innerHTML, /Enable for this tab/);
+      deliverAI({enabled:'Off'});
+      dashboardClick({ target:{ closest:()=>({dataset:{ai:'ask'}}) } });
+      assert.match(editor.innerHTML, /Turn AI on/);
+      deliverAI({enabled:'On'});
       assert.equal(root.innerHTML.match(/data-ai=/g).length,1);
       assert.match(root.innerHTML, /Push-ups<\/div><div class="metric-value">10 <em>reps<\/em>/);
       assert.match(root.innerHTML, /Squats<\/div><div class="metric-value">24 <em>reps<\/em>/);
