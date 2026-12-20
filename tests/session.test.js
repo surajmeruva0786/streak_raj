@@ -68,7 +68,7 @@ for (const { email, displayName, accountId } of [
         ['watch', 'accounts/raji-uid/entries'], ['write', 'accounts/raji-uid/entries/same-id'],
       ]);
 
-      writeFileSync(join(site, 'config.js'), 'export const firebaseConfig = {};');
+      writeFileSync(join(site, 'config.js'), 'export const firebaseConfig = {}; export const pushKey = "";');
       writeFileSync(join(site, 'cloud.js'), 'export const connect = async () => globalThis.browser;');
       const browserCalls = [];
       const today = habitDay();
@@ -154,7 +154,7 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /data-action="entry:steps"/);
       assert.match(root.innerHTML, /4,250/);
       assert.match(root.innerHTML, /data-ai="ask"/);
-      assert.match(root.innerHTML, /data-ai="brief"/);
+      assert.equal(root.innerHTML.match(/data-ai=/g).length,1);
       assert.match(root.innerHTML, /Push-ups<\/div><div class="metric-value">10 <em>reps<\/em>/);
       assert.match(root.innerHTML, /Squats<\/div><div class="metric-value">24 <em>reps<\/em>/);
       assert.doesNotMatch(root.innerHTML, /Training<\/div><div class="metric-value">/);
@@ -167,6 +167,7 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /4,250 total steps/);
       assert.doesNotMatch(root.innerHTML, /1,250 steps/);
       goTo('training');
+      assert.match(root.innerHTML, /Progress · 30 days[\s\S]*Max 12 reps/);
       assert.match(root.innerHTML, /Step log[\s\S]*4,250 total steps/);
       const openStepEditor = () => dashboardClick({
         target: { closest: () => ({ dataset: { action: 'entry:steps' } }) },
@@ -188,9 +189,9 @@ for (const { email, displayName, accountId } of [
         [6300, 6000, 0].map((count) => [stepTotalId(dateKey()), count]));
       goTo('goals');
       assert.match(root.innerHTML, /Your goals[\s\S]*Review paging[\s\S]*Mark complete/);
-      assert.match(root.innerHTML, /data-ai="goal"/);
+      assert.doesNotMatch(root.innerHTML, /data-ai="goal"/);
       goTo('settings');
-      assert.match(root.innerHTML, /AI preferences/);
+      assert.match(root.innerHTML, /Turn AI off/);
       assert.match(root.innerHTML, /1,900 kcal[\s\S]*10,000 steps · 10 push-ups · 10 squats/);
       dashboardClick({ target: { closest: () => ({ dataset: { action: 'goals' } }) } });
       for (const [name, value] of [['steps', 10000], ['pushUps', 10], ['squats', 10]]) {
@@ -212,7 +213,7 @@ for (const { email, displayName, accountId } of [
       assert.match(root.innerHTML, /24 <em>reps<\/em><\/div><div class="metric-sub">Goal 30/);
       assert.match(root.innerHTML, /Goal 12,500/);
       goTo('analysis');
-      assert.match(root.innerHTML, /data-ai="report"/);
+      assert.doesNotMatch(root.innerHTML, /data-ai="report"/);
       assert.match(root.innerHTML, /Activity trends[\s\S]*Day breakdown[\s\S]*Deadlines in this period/);
       dashboardClick({ target: { closest: () => ({ dataset: { action: 'analysis:metric:squats' } }) } });
       assert.match(root.innerHTML, /Squats by day/);

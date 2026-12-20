@@ -10,6 +10,9 @@ export const analysisMetrics = [
   { key: 'calories', label: 'Calories', unit: 'kcal', goal: 'calories', color: 'orange', ceiling: true },
   { key: 'protein', label: 'Protein', unit: 'g', goal: 'protein', color: 'blue' },
   { key: 'sets', label: 'Workout sets', unit: 'sets', color: 'violet' },
+  { key: 'volume', label: 'Lifting volume', unit: 'kg', color: 'blue' },
+  { key: 'rounds', label: 'MMA rounds', unit: 'rounds', color: 'orange' },
+  { key: 'mma', label: 'MMA time', unit: 'min', color: 'mint' },
   { key: 'distance', label: 'Running distance', unit: 'km', color: 'mint' },
 ];
 
@@ -28,6 +31,10 @@ function summarizeDay(day, raw) {
   const entries = entriesForDay(raw, day).sort((a, b) => b.at - a.at);
   const sum = totals(entries);
   const types = new Set(entries.map(entryType));
+  const rounds = entries.filter(e => e.kind === 'training' && e.mode === 'MMA').flatMap(e => e.series || []);
+  const volume = entries.filter(e => e.kind === 'training' && !['Run','MMA'].includes(e.mode))
+    .reduce((sum,e) => sum + (e.series ? e.series.reduce((n,row) => n + row.weight*row.reps,0)
+      : (e.weight || 0)*(e.reps || 0)*e.sets),0);
   const runs = entries.filter((entry) => entry.kind === 'training' && entry.mode === 'Run');
   return {
     day, entries,
@@ -40,6 +47,9 @@ function summarizeDay(day, raw) {
       calories: types.has('food') ? sum.calories : null,
       protein: types.has('food') ? sum.protein : null,
       sets: sum.sets || null,
+      volume: volume || null,
+      rounds: rounds.length || null,
+      mma: rounds.length ? rounds.reduce((sum,row) => sum + row.seconds,0)/60 : null,
       distance: runs.length ? runs.reduce((total, run) => total + (run.distance ?? 0), 0) : null,
     },
   };

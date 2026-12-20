@@ -37,7 +37,7 @@ test('analysis shows nutrition, workout and study metrics across a 30-day range'
   const row = result.days.find(({ day }) => day === earlier);
   assert.deepEqual(row.values, {
     study: 60, steps: null, pushUps: 24, squats: null, water: 2.5,
-    calories: 1750, protein: 75, sets: 2, distance: 4.5,
+    calories: 1750, protein: 75, sets: 2, volume:null, rounds:null, mma:null, distance: 4.5,
   });
   const summary = Object.fromEntries(result.metrics.map(({ key, hits }) => [key, hits]));
   assert.deepEqual([summary.calories, summary.protein, summary.water, summary.distance], [1, 1, 0, null]);

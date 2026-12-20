@@ -1,3 +1,5 @@
+import { createAlerts } from './alerts.js';
+import { workoutForm, progressView, describe, readSeries } from './training.js';
 import { createCoach } from './coach.js';
 import { analysisHabits, analysisMetrics, buildAnalysis } from './analysis.js';
 import { focusGoal, goalDeadline, goalEncouragement, goalOrder, readGoal } from './goals.js';
@@ -56,12 +58,11 @@ let analysisReady = false;
 let entryWatchVersion = 0;
 const coach = createCoach({
   snapshot: () => ({
-    data, day, range: page === 'analysis' ? analysisRange : 0, habits: habitContext(),
+    data, day, loadedDays: page === 'analysis' ? analysisRange*2 : page === 'training' ? 30 : 7, habits: habitContext(),
     ready: syncStatus === 'Firestore connected' && !syncError && !habitSyncError && !linkedLoading
       && !habitsWaiting() && goalsLoaded && (page !== 'analysis' || analysisReady),
   }),
   active: activeAccount, token: () => cloud.aiToken(account.email),
-  notify, refresh: render, startStudy: studyForm,
 });
 
 const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
@@ -158,7 +159,8 @@ function watchEntries() {
   const analysis = page === 'analysis';
   const version = ++entryWatchVersion;
   if (analysis) analysisReady = false;
-  const start = new Date(shiftDay(day, analysis ? 1 - analysisRange * 2 : -6) + 'T00:00:00').getTime();
+  syncStatus = 'Loading entries';
+  const start = new Date(shiftDay(day, analysis ? 1 - analysisRange * 2 : page === 'training' ? -29 : -6) + 'T00:00:00').getTime();
   const end = new Date(shiftDay(day, 1) + 'T00:00:00').getTime();
   entrySubscription = remote.watchEntries(start, end, (entries, metadata) => {
     if (remote !== destination || version !== entryWatchVersion) return;
@@ -227,9 +229,9 @@ function startSync() {
         : 'Goal sync is temporarily unavailable.';
       render();
     })),
-    remote.watch('tasks', onlyCurrent((tasks) => { data.tasks = tasks; render(); })),
+    remote.watch('tasks', onlyCurrent((tasks) => { data.tasks = tasks; render(); showDueReminders(); })),
     remote.watchValue('ai', onlyCurrent(value => { coach.setPreferences(value); render(); }),
-      onlyCurrent(() => { coach.setPreferences(null, 'Publish the latest Firestore rules to sync AI preferences and reports.'); render(); })),
+      onlyCurrent(() => { coach.setPreferences({ enabled:'Off' }); render(); })),
     remote.watchValue('timer', onlyCurrent((value) => { data.timer = value ?? null; render(); })),
     remote.watchValue('goals', onlyCurrent((value) => { data.goals = normalizeGoals(value); render(); })),
     ...['habits', 'habitChecks'].map((type) => remote.watch(type, onlyCurrent((items) => {
@@ -364,7 +366,8 @@ function summary(entry) {
   if (entry.kind === 'study') return duration(Math.floor(entry.seconds / 60)) + (entry.note ? ' · ' + entry.note : '');
   if (entryType(entry) === 'water') return litres(entry.litres) + ' L';
   if (entry.kind === 'food') return number(entry.calories) + ' kcal · ' + number(entry.protein) + ' g protein';
-  if (entry.mode === 'Run') return number(entry.distance) + ' km · ' + duration(entry.minutes);
+  if (entry.mode === 'Run') return number(entry.distance) + ' km · ' + duration(entry.minutes) + (entry.note ? ' · ' + entry.note : '');
+  if (entry.series) return [entry.mode, ...entry.series.map(describe), entry.note].filter(Boolean).join(' · ');
   if (entry.hold) return entry.sets + ' × ' + entry.hold + ' sec hold · ' + entry.mode;
   return entry.sets + ' × ' + entry.reps + ' reps' + (entry.weight ? ' · ' + number(entry.weight) + ' kg' : '') + ' · ' + entry.mode;
 }
@@ -422,7 +425,6 @@ function goalCard(goal, today, compact = false) {
     + (goal.nextStep && goal.progress < 100 ? '<p class="goal-step"><strong>Next step</strong> ' + escape(goal.nextStep) + '</p>' : '')
     + (compact ? '<p class="goal-encouragement">' + goalEncouragement(goal, today) + '</p>' : '')
     + '<div class="goal-actions">' + action('Edit progress', 'goal:edit:' + goal.id, 'edit', 'button')
-    + (!compact && coach.on() && goal.progress < 100 ? '<button type="button" class="button" data-ai="goal" data-goal="' + escape(goal.id) + '">✦ AI breakdown</button>' : '')
     + (compact ? '' : action('Delete', 'goal:delete:' + goal.id, null, 'text-button'))
     + (goal.progress < 100 && !compact ? action('Mark complete', 'goal:complete:' + goal.id, 'check', 'button primary') : '')
     + '</div></article>';
@@ -831,11 +833,16 @@ function sectionPage(entries) {
       + panel('Daily intake', breakdown(macros, (amount) => amount)) + '</div>';
   }
   const reps = new Map();
-  for (const entry of filtered.filter((entry) => entry.mode === 'Quick set' && entry.reps)) {
-    reps.set(entry.title, (reps.get(entry.title) || 0) + entry.reps * entry.sets);
+  for (const entry of filtered.filter((entry) => entry.mode === 'Quick set')) {
+    reps.set(entry.title, (reps.get(entry.title) || 0) + (entry.series ? entry.series.reduce((n,r) => n+r.reps,0) : entry.reps * entry.sets));
   }
   const steps = entries.filter((entry) => entry.kind === 'steps');
-  return '<div class="detail-grid">' + panel('Exercise log', entryRows(filtered), buttons)
+  const rounds = filtered.filter(e => e.mode === 'MMA').flatMap(e => e.series || []);
+  const stats = totals(filtered).sets + ' sets' + (rounds.length ? ' · ' + rounds.length + ' rounds · ' +
+    number(rounds.reduce((sum,row) => sum + row.seconds,0)/60) + ' min MMA' : '');
+  return '<div class="detail-grid"><div class="detail-stack">' + panel('Exercise log', (filtered.length ? '<p class="training-stats">' + stats + '</p>' + entryRows(filtered)
+      : '<p class="empty">Log gym sets, calisthenics, MMA rounds or a run.</p>'), buttons)
+    + panel('Progress · 30 days', progressView(data.entries, escape)) + '</div>'
     + '<div class="detail-stack">' + panel('Step log',
       '<p class="empty">' + number(totals(steps).steps) + ' total steps</p>' + entryRows(steps),
       action('Update steps', 'entry:steps', 'plus', 'button primary'))
@@ -854,12 +861,16 @@ function settingsPage() {
     + '<p>' + number(data.goals.steps) + ' steps · ' + number(data.goals.pushUps) + ' push-ups · '
     + number(data.goals.squats) + ' squats</p>', action('Edit goals', 'goals', 'edit', 'text-button'))
     + panel('Account', '<p>Signed in as <strong>' + escape(account.email) + '</strong></p>')
+    + panel('Ask Streak', '<p>Questions and recent tracker summaries go to Groq only when you ask.</p>'
+      + action(coach.on() ? 'Turn AI off' : 'Turn AI on', 'toggle-ai', null))
     + panel('Sync', '<p>' + syncStatus + '</p>'
       + (syncError ? '<p role="alert">' + escape(syncError) + '</p>' : '')
       + '<div class="settings-actions">' + action('Retry sync', 'cloud:retry', null)
       + action('Export JSON', 'export', 'download') + '</div>')
-    + panel('Reminders', '<p>Task alerts run while this website is open. System notifications depend on browser permission.</p>'
-      + action('Enable notifications', 'notifications', 'bell')) + '</div>';
+    + panel('Reminders', '<p>' + alerts.label() + '</p><p>Set “Remind me at” on a task. In-page reminders work while this site is open.</p>'
+      + '<div class="settings-actions">' + (alerts.supported ? action('Enable notifications', 'notifications:enable', 'bell') : '')
+      + (alerts.permission() ? action('Test alert','notifications:test',null)
+        + action('Disable background push','notifications:disable',null) : '') + '</div>') + '</div>';
 }
 
 function render() {
@@ -873,7 +884,6 @@ function render() {
     + '</div>' + (page !== 'settings' && (syncError || !remote)
       ? '<div class="panel sync-notice"><span>' + (syncError ? 'Firebase sync needs attention.' : 'Connecting to your account…')
         + '</span>' + action('Sync settings', 'page:settings', null, 'text-button') + '</div>' : '')
-    + coach.strip(page, day, data)
     + (page === 'today' ? todayPage(entries) : page === 'settings' ? settingsPage() : sectionPage(entries))
     + '</main></div>' + coach.launcher();
 }
@@ -941,7 +951,31 @@ function stepForm(item) {
     });
 }
 
-function entryForm(kind, item) {
+function entryForm(kind, item, repeat = false) {
+  if (kind === 'training') {
+    const timestamp = item && !repeat ? item.at : day === dateKey() ? Date.now() : Date.parse(dayDate(day));
+    return workoutForm(item, timestamp, repeat, {
+      editor, openForm, field, numeric, select, escape,
+      titles: mode => data.entries.filter(e => e.mode === mode).map(e => e.title),
+      removeItem: item && !repeat ? () => remove('entries', item.id) : null,
+      async save(values) {
+        const mode = getText(values,'mode');
+        const at = getDate(values,'at');
+        const entry = { id:item && !repeat ? item.id : uid(), kind, mode, at,
+          title:getText(values,'title'), note:getText(values,'note') };
+        if (mode === 'Run') {
+          entry.distance = Number(values.get('distance'));
+          entry.minutes = Number(values.get('minutes'));
+        } else {
+          entry.series = readSeries(values,mode);
+          entry.sets = mode === 'MMA' ? 0 : entry.series.length;
+        }
+        await put('entries',entry);
+        if (dateKey(at) !== day) pickDay(dateKey(at));
+        notify('Exercise saved');
+      },
+    });
+  }
   if (kind === 'steps') return stepForm(item);
   const base = kind === 'water' ? '' : field(kind === 'study' ? 'Subject' : kind === 'food' ? 'Meal or food' : 'Exercise or workout',
     'title', item?.title, { required: true });
@@ -956,17 +990,6 @@ function entryForm(kind, item) {
     fields = (item ? '' : select('Saved foods', 'preset', ['Custom entry', ...Object.keys(foods)], 'Custom entry'))
       + '<div class="field-pair">' + numeric('Calories (kcal)', 'calories', item?.calories)
       + numeric('Protein (g)', 'protein', item?.protein) + '</div>';
-  } else {
-    const trainingModes = ['Quick set', 'Gym', 'Calisthenics', 'Run'];
-    fields = select('Training type', 'mode', trainingModes, item?.mode || 'Gym')
-      + '<div class="field-pair" data-training="strength">'
-      + numeric('Sets', 'sets', item?.sets || 1, { min: 1, step: 1 })
-      + numeric('Reps per set', 'reps', item?.reps ?? '', { step: 1, required: false })
-      + numeric('Weight (kg)', 'weight', item?.weight, { required: false })
-      + numeric('Hold (sec)', 'hold', item?.hold, { required: false, step: 1 })
-      + '</div><div class="field-pair" data-training="run">'
-      + numeric('Distance (km)', 'distance', item?.distance, { min: 0.01 })
-      + numeric('Minutes', 'minutes', item?.minutes, { min: 1, step: 1 }) + '</div>';
   }
 
   openForm((item ? 'Edit ' : 'Log ') + { study: 'study session', food: 'food', training: 'exercise', water: 'water' }[kind],
@@ -988,15 +1011,6 @@ function entryForm(kind, item) {
         if (item?.taskId) entry.taskId = item.taskId;
       } else if (kind === 'food') {
         for (const key of ['calories', 'protein']) entry[key] = readNumber(key);
-      } else {
-        entry.mode = getText(values, 'mode');
-        if (entry.mode === 'Run') {
-          entry.distance = readNumber('distance');
-          entry.minutes = readNumber('minutes');
-        } else {
-          for (const key of ['sets', 'reps', 'weight', 'hold']) entry[key] = readNumber(key);
-          if (!entry.reps && !entry.hold) throw new Error('Enter reps or a hold duration.');
-        }
       }
       await put('entries', entry);
       if (dateKey(at) !== day) pickDay(dateKey(at));
@@ -1004,17 +1018,6 @@ function entryForm(kind, item) {
     }, { removeItem: item ? () => remove('entries', item.id) : null });
 
   const form = editor.querySelector('form');
-  if (kind === 'training') {
-    const update = () => {
-      for (const block of form.querySelectorAll('[data-training]')) {
-        const active = block.dataset.training === (form.elements.mode.value === 'Run' ? 'run' : 'strength');
-        block.hidden = !active;
-        for (const input of block.querySelectorAll('input')) input.disabled = !active;
-      }
-    };
-    form.elements.mode.addEventListener('change', update);
-    update();
-  }
   if (form.elements.preset) form.elements.preset.addEventListener('change', () => {
     const preset = form.elements.preset.value;
     const values = foods[preset];
@@ -1056,9 +1059,11 @@ function taskForm(task) {
     async (values) => {
       const due = getDate(values, 'due');
       const remind = getDate(values, 'remind');
+      if (remind && remind !== task?.remind && remind <= Date.now()) throw Error('Choose a future reminder time.');
       await put('tasks', { id: task?.id ?? uid(), title: getText(values, 'title'),
         subject: getText(values, 'subject'), due, remind, done: task?.done ?? false });
-      notify(task ? 'Task updated' : 'Task added');
+      if (remind && !alerts.permission()) notify('Reminder saved · Enable device alerts in Settings', () => go('settings'), 'Settings');
+      else notify(task ? 'Task updated' : 'Task added');
     }, {
       removeItem: task ? () => remove('tasks', task.id) : null,
       startTask: task && !task.done ? () => studyForm(task) : null,
@@ -1264,14 +1269,16 @@ editor.addEventListener('cancel', (event) => {
 function go(destination) {
   if (![...pages.map(([key]) => key), 'settings'].includes(destination)) destination = 'today';
   const changedRange = (page === 'analysis') !== (destination === 'analysis');
+  const trainingChanged = (page === 'training') !== (destination === 'training');
   page = destination;
   if (changedRange && page === 'analysis') {
     if (day > dateKey()) day = dateKey();
     analysisDay = day;
   }
-  if (changedRange && remote) watchEntries();
+  if ((changedRange || trainingChanged) && remote) watchEntries();
   if (location.hash !== '#' + page) history.pushState(null, '', '#' + page);
   render();
+  if (page === 'settings') alerts.update('status');
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 window.addEventListener('popstate', () => go(location.hash.slice(1)));
@@ -1298,32 +1305,11 @@ async function exportData() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function requestNotifications() {
-  if (!('Notification' in window)) return notify('This browser does not offer system notifications here.');
-  const permission = await Notification.requestPermission();
-  notify(permission === 'granted' ? 'Notifications enabled for this browser.' : 'Reminders will appear inside the website.');
-}
-
+const alerts = createAlerts({account,token:() => cloud.aiToken(account.email),notify,render,current:() => session === account});
 const notified = new Set();
-const notificationWorker = 'serviceWorker' in navigator
-  ? navigator.serviceWorker.register('./reminders.js').catch(() => null)
-  : Promise.resolve(null);
 navigator.serviceWorker?.addEventListener('message', (event) => {
   if (event.data?.type === 'open-tasks' && event.data.uid === account.accountId) go('tasks');
 });
-
-async function showSystemReminder(title, tag) {
-  const worker = await notificationWorker;
-  try {
-    if (session !== account) return;
-    const heading = 'StreakRaj · ' + profileName;
-    if (worker?.active) await worker.showNotification(heading, { body: title, tag, data: { uid: account.accountId } });
-    else {
-      const notice = new Notification(heading, { body: title, tag });
-      notice.onclick = () => { window.focus(); go('tasks'); };
-    }
-  } catch { /* The in-page reminder remains available. */ }
-}
 
 function showDueReminders() {
   if (session !== account) return;
@@ -1340,7 +1326,7 @@ function showDueReminders() {
     } catch { /* The in-memory set limits repeats when storage is disabled. */ }
     notify('Reminder · ' + task.title);
     if ('Notification' in window && Notification.permission === 'granted') {
-      showSystemReminder(task.title, key);
+      alerts.show(task.title,key).catch(() => notify('Reminder · ' + task.title));
     }
   }
 }
@@ -1348,11 +1334,11 @@ function showDueReminders() {
 root.addEventListener('click', (event) => {
   if (session !== account) return;
   const control = event.target.closest('[data-ai]');
-  if (control?.dataset.ai) return coach.open(control.dataset.ai, control.dataset.goal);
+  if (control?.dataset.ai) return coach.open();
   const command = event.target.closest('[data-action]')?.dataset.action;
   if (!command) return;
   const [type, key, detail] = command.split(':');
-  if (type === 'account' && key === 'sign-out') return safe(() => cloud.signOut());
+  if (type === 'account' && key === 'sign-out') return safe(async () => { try { await alerts.disable(); } finally { await cloud.signOut(); } });
   if (type === 'goal') {
     if (key === 'new') return personalGoalForm();
     const goal = data.personalGoals.find((item) => item.id === detail);
@@ -1397,6 +1383,7 @@ root.addEventListener('click', (event) => {
   if (type === 'page') return go(key);
   if (type === 'date') return pickDay(key === 'today' ? dateKey() : shiftDay(day, key === 'prev' ? -1 : 1));
   if (type === 'pick') return pickDay(key);
+  if (type === 'repeat') return entryForm('training', data.entries.find(e => e.id === key), true);
   if (type === 'edit') {
     const item = getEntries(page === 'analysis' ? analysisDay ?? day : day).find((entry) => entry.id === key);
     if (item) entryForm(entryType(item), item);
@@ -1429,21 +1416,21 @@ root.addEventListener('click', (event) => {
       notify(entry.title + ' · ' + entry.reps + ' reps logged', () => remove('entries', entry.id));
     });
   }
+  if (type === 'toggle-ai') return safe(() => activeAccount().savePreferences(coach.toggled()));
   if (type === 'goals') goalForm();
   if (type === 'export') safe(exportData);
-  if (type === 'notifications') safe(requestNotifications);
+  if (type === 'notifications') return alerts.update(key);
   if (type === 'cloud' && key === 'retry') safe(retrySync);
   if (type === 'add') {
     openForm('Quick add', '<div class="quick-menu">'
       + action('Study session', 'choose:study', 'study') + action('Exercise', 'choose:training', 'training')
       + action('Food', 'choose:food', 'food') + action('Task', 'choose:tasks', 'tasks')
       + action('Water', 'choose:water', 'water') + action('Steps', 'choose:steps', 'steps')
-      + (coach.on() ? action('Smart log', 'choose:log', null) : '') + '</div>', null);
+      + '</div>', null);
     editor.querySelector('.form-actions').hidden = true;
     editor.querySelector('.quick-menu').onclick = (event) => {
       const kind = event.target.closest('button')?.dataset.action.split(':')[1];
-      if (kind === 'log') { editor.close(); coach.open('log'); }
-      else if (kind === 'tasks') taskForm();
+      if (kind === 'tasks') taskForm();
       else if (kind) entryForm(kind);
     };
   }

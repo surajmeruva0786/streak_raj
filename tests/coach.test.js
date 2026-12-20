@@ -105,47 +105,31 @@ test('voice returns only editable transcript and rate windows are per user', asy
   assert.equal(takeSlot('A',60100),true);
 });
 
-test('smart log escapes responses and writes the edited total only after approval', async t => {
+test('one read-only assistant displays literal text, ignores drafts and supports follow-ups', async t => {
   const { createCoach } = await import('../public/coach.js');
-  const nodes = {
-    '.coach-content': {}, '.coach-status': {}, '.coach-thread': {}, textarea:{ value:'8500 steps' },
-  };
-  const dialog = {
-    showModal() { this.open = true; }, close() { this.open = false; },
-    querySelector: key => nodes[key],
-    querySelectorAll(key) {
-      if (key === '.ai-question') return [{ scrollIntoView() {} }];
-      if (key === 'fieldset') return [{ dataset:{kind:'steps'}, querySelectorAll:() =>
-        [{name:'steps',value:'7950'},{name:'day',value:day}] }];
-      return [];
-    },
-  };
+  const nodes = { '.coach-thread':{}, '.send':{}, textarea:{ value:'How many steps?' } };
+  const dialog = { showModal(){ this.open=true; }, close(){ this.open=false; }, querySelector:key => nodes[key] };
   const original = globalThis.document;
-  globalThis.document = { querySelector:() => dialog };
+  globalThis.document = {querySelector:() => dialog};
   t.after(() => { globalThis.document = original; });
-  const writes = [];
   const coach = createCoach({
-    snapshot:() => ({ day, data:blank(), range:0 }),
-    active:() => ({ approve:items => writes.push(...items) }),
-    token: async () => 'test-token', notify:() => {},
+    snapshot:() => ({ day,data:blank(),ready:true,loadedDays:14,habits:{today:day,checks:new Set(),activity:new Map()} }),
+    token:async () => 'test-token',
   });
   const request = t.mock.method(globalThis,'fetch',async () =>
-    Response.json({ answer:'<script>bad()</script>', drafts:[{ kind:'steps',steps:8500,at }] }));
-  coach.open('log');
+    Response.json({answer:'<script>bad()</script>',drafts:rows}));
+  coach.open();
   assert.equal(request.mock.calls.length,0);
-  await dialog.onsubmit({ preventDefault() {},target:{id:'ai-ask'} });
-  assert.equal(request.mock.calls.length,1);
-  assert.equal(writes.length,0);
-  assert.match(nodes['.coach-thread'].innerHTML,/&lt;script&gt;/);
-  assert.match(nodes['.coach-thread'].innerHTML,/8500/);
-  dialog.onsubmit({ preventDefault() {},target:{id:'ai-review'} });
-  await new Promise(setImmediate);
-  assert.equal(writes.length,1);
-  assert.equal(writes[0][1].steps,7950);
-  assert.equal(dialog.open,false);
+  await dialog.onsubmit({preventDefault(){}});
+  assert.equal(nodes['.coach-thread'].textContent,'<script>bad()</script>');
+  assert.equal(nodes['.coach-thread'].innerHTML,undefined);
+  nodes.textarea.value = 'Yesterday?';
+  await dialog.onsubmit({preventDefault(){}});
+  const body = JSON.parse(request.mock.calls[1].arguments[1].body);
+  assert.equal(body.context.history[0][0],'How many steps?');
+  assert.equal(completion('ask','question',{}).response_format,undefined);
   coach.setPreferences({enabled:'Off'});
   assert.equal(coach.launcher(),'');
-  coach.open('log');
   assert.equal(dialog.open,false);
 });
 
@@ -155,7 +139,7 @@ test('30-day Ask Streak summary survives an outage and retries without caching t
   assert.equal(isSummary(question),true);
   assert.equal(isSummary('log 50 squats and give me a summary'),false);
   const nodes = {
-    '.coach-content': {}, '.coach-status': {}, '.coach-thread': {}, textarea:{ value:question },
+    '.send': {}, '.coach-thread': {}, textarea:{ value:question },
     '[name=range]': { value:'30 days' },
   };
   const dialog = {
@@ -169,7 +153,7 @@ test('30-day Ask Streak summary survives an outage and retries without caching t
   const data = blank();
   data.entries = [{id:'recent',at:Date.parse(at),kind:'study',title:'OS',seconds:5400}];
   const coach = createCoach({
-    snapshot:() => ({ day, data, range:0, ready:true, habits:{today:day,checks:new Set(),activity:new Map()} }),
+    snapshot:() => ({ day, data, loadedDays:7, ready:true, habits:{today:day,checks:new Set(),activity:new Map()} }),
     active:() => ({ aiEntries:async () => [{id:'older',at:Date.parse('2026-11-16T12:00'),kind:'study',title:'OS',seconds:3600}] }),
     token:async () => 'test-token',
   });
@@ -191,13 +175,13 @@ test('30-day Ask Streak summary survives an outage and retries without caching t
   coach.open('ask');
   const submit = () => dialog.onsubmit({preventDefault(){},target:{id:'ai-ask'}});
   await submit();
-  assert.match(nodes['.coach-thread'].innerHTML,/150 min total.*2 logged days/);
-  assert.match(nodes['.coach-thread'].innerHTML,/AI unavailable/);
+  assert.match(nodes['.coach-thread'].textContent,/150 min total.*2 logged days/);
+  assert.match(nodes['.coach-thread'].textContent,/AI unavailable/);
   dialog.close();
   nodes.textarea.value = question;
   coach.open('ask');
   await submit();
-  assert.match(nodes['.coach-thread'].innerHTML,/most studied subject was OS/);
+  assert.match(nodes['.coach-thread'].textContent,/most studied subject was OS/);
   assert.equal(attempts,2);
 });
 

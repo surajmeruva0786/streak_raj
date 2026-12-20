@@ -9,6 +9,7 @@
     "accounts:migrate": "node scripts/migrate-accounts.mjs"
   },
   "dependencies": {
+    "web-push": "^3.6.7",
     "firebase-admin": "^13.6.0"
   }
 }

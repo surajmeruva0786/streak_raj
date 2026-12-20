@@ -26,5 +26,5 @@ rmSync(output, { recursive: true, force: true });
 cpSync(source, output, { recursive: true });
 writeFileSync(
   new URL('config.js', output),
-  'export const firebaseConfig = ' + JSON.stringify(configured ? config : null, null, 2) + ';\n',
+  'export const firebaseConfig = ' + JSON.stringify(configured ? config : null, null, 2) + ';\nexport const pushKey = ' + JSON.stringify(process.env.VAPID_PUBLIC_KEY?.trim() || '') + ';\n',
 );

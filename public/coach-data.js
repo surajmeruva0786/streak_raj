@@ -90,10 +90,15 @@ export function contextFor({ mode, data, end, range, habits, goal, preferences, 
   if (broad || mode === 'study') {
     context.study = studyPatterns(days.map(d => ({ ...d, metSteps: d.values.steps == null ? null : d.values.steps >= data.goals.steps })));
   }
+  if (mode === 'ask') {
+    context.selectedMeals = days.at(-1).entries.filter(e => e.kind === 'food' && e.litres == null)
+      .slice(0,12).map(e => [short(e.title),e.calories,e.protein]);
+    context.mealColumns = 'title,kcal,protein grams';
+  }
   if (mode === 'training' || mode === 'ask') {
     context.recentExercises = days.flatMap(d => d.entries.filter(e => e.kind === 'training')
-      .map(e => [d.day,short(e.title),e.sets,e.reps,e.weight,e.distance,e.minutes])).slice(-10);
-    context.exerciseColumns = 'date,title,sets,reps,kg,km,minutes';
+      .reverse().map(e => [d.day,short(e.title),e.mode,e.series?.slice(0,20) ?? {sets:e.sets,reps:e.reps,weight:e.weight,hold:e.hold},e.distance,e.minutes])).slice(-15).reverse();
+    context.exerciseColumns = 'date,title,mode,sets or rounds (weight kg, hold seconds, effort /10),km,minutes';
   }
   if (broad || mode === 'habits') {
     context.habitDateIndia = habits.today;
@@ -126,8 +131,9 @@ export function contextFor({ mode, data, end, range, habits, goal, preferences, 
     const due = data.tasks.filter(t => t.due && dateKey(t.due) >= days[0].day && dateKey(t.due) <= end);
     context.tasksDueInPeriod = { count: due.length, currentlyDone: due.filter(t => t.done).length };
     context.openTaskCount = data.tasks.filter(t => !t.done).length;
+    context.taskColumns = 'title,subject,due,reminder';
     context.openTasks = data.tasks.filter(t => !t.done).sort((a,b) => (a.due || Infinity) - (b.due || Infinity))
-      .slice(0,16).map(t => [short(t.title), short(t.subject), localInput(t.due)]);
+      .slice(0,16).map(t => [short(t.title), short(t.subject), localInput(t.due),localInput(t.remind)]);
   }
   if (['report','insights','ask','training'].includes(mode)) {
     context.dailyColumns = metrics.map(m => m.key);

@@ -72,6 +72,11 @@ export function entriesForDay(entries, day) {
 }
 
 export function addExerciseReps(total, entry) {
+  if (entry.mode === 'MMA') return;
+  if (Array.isArray(entry.series)) {
+    for (const row of entry.series) addExerciseReps(total, { title:entry.title, sets:1, reps:row.reps });
+    return;
+  }
   if (entry.mode === 'Run' || !Number.isSafeInteger(entry.sets) || entry.sets <= 0
       || !Number.isSafeInteger(entry.reps) || entry.reps <= 0) return;
   const exercise = String(entry.title ?? '').trim().toLowerCase();
@@ -84,7 +89,7 @@ export function totals(entries) {
     if (entry.kind === 'steps') sum.steps += entry.steps;
     if (entry.kind === 'study') sum.seconds += entry.seconds;
     if (entry.kind === 'training') {
-      sum.sets += entry.mode === 'Run' ? 0 : entry.sets;
+      sum.sets += ['Run','MMA'].includes(entry.mode) ? 0 : entry.series?.length ?? entry.sets;
       addExerciseReps(sum, entry);
     }
     if (entry.kind === 'food') {

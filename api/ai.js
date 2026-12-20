@@ -1,7 +1,7 @@
 const base = 'https://api.groq.com/openai/v1/';
 const modes = {
-  summary: 'Summarise the selected period using the supplied totals and coverage. Highlight strengths, gaps and one practical next step.',
-  ask: 'Answer the question using available evidence. Propose records only if explicitly asked to log or plan.',
+  summary: 'Summarise only what the user requested. Respect the requested dates and scope.',
+  ask: 'Answer only the question asked, directly and briefly. No greeting, unsolicited coaching, extra suggestions or follow-up prompts. You are read-only. For personal questions use only supplied evidence and acknowledge missing coverage. Recent exercises are a sample. For unrelated questions ignore the tracker.',
   log: 'Extract only explicitly requested or completed activities, tasks, reminders and goals. Ask for missing essentials.',
   food: 'Estimate calories and protein per food with portions in titles. Ask about unclear amounts. Avoid double counting totals.',
   meals: 'Suggest affordable meals with estimated portions and macros fitting remaining targets and restrictions. Never claim allergy safety.',
@@ -25,12 +25,12 @@ const draft = object({
     .map(key => [key, { type: ['number','null'] }])),
 });
 const allowedKinds = {
-  ask: draft.properties.kind.enum, log: draft.properties.kind.enum, food: ['food'],
+  log: draft.properties.kind.enum, food: ['food'],
   study: ['task'], goal: ['task'], tasks: ['task'],
 };
 export function completion(mode, message, context) {
   const allow = allowedKinds[mode];
-  const plain = mode === 'summary';
+  const plain = mode === 'summary' || mode === 'ask';
   const item = allow && object({ ...draft.properties, kind: { type: 'string', enum: allow } });
   const schema = object(allow ? { answer: string, drafts: { type: 'array', items: item } } : { answer: string });
   const instructions = `You are StreakRaj, a personal tracker coach. ${modes[mode]}
@@ -134,7 +134,7 @@ export function handler(authenticate = verify, send = fetch, env = process.env) 
       if (!voice && choice?.finish_reason === 'length')
         return fail(502, 'Groq stopped before completing the answer. Try asking for fewer details.');
       const content = choice?.message?.content;
-      const reply = voice ? { answer: json.text } : mode === 'summary' ? { answer: content } : JSON.parse(content);
+      const reply = voice ? { answer: json.text } : ['ask','summary'].includes(mode) ? { answer: content } : JSON.parse(content);
       if (typeof reply?.answer !== 'string' || !reply.answer.trim()) throw new Error();
       const drafts = allowedKinds[mode] && Array.isArray(reply.drafts) ? reply.drafts : [];
       if (drafts.some(item => !allowedKinds[mode].includes(item?.kind))) throw new Error();

@@ -19,3 +19,29 @@ self.addEventListener('notificationclick', (event) => {
     }
   })());
 });
+
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+// Serialise foreground and push delivery to avoid a second alert for the same task.
+let pending = Promise.resolve();
+function deliver(message, background) {
+  pending = pending.catch(() => {}).then(async () => {
+    const cache = await caches.open('streak-alerts');
+    const {uid,body,tag} = message;
+    if (background && await (await cache.match('/alert-owner'))?.text() !== uid) return;
+    const key = '/alert-seen/' + encodeURIComponent(tag);
+    if (tag !== 'streak-test' && await cache.match(key)) return;
+    await self.registration.showNotification('StreakRaj',{body,tag,data:{uid}});
+    if (tag !== 'streak-test') {
+      await cache.put(key,new Response('1'));
+      const keys = (await cache.keys()).filter(r => new URL(r.url).pathname.startsWith('/alert-seen/'));
+      await Promise.all(keys.slice(0,-100).map(r => cache.delete(r)));
+    }
+  });
+  return pending;
+}
+self.addEventListener('push',event => {
+  if (event.data) event.waitUntil(deliver(event.data.json(),true));
+});
+self.addEventListener('message',event => {
+  if (event.data?.type === 'local-alert') event.waitUntil(deliver(event.data,false));
+});

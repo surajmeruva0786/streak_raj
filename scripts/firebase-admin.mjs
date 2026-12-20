@@ -11,9 +11,9 @@ export function firebaseAdmin() {
   catch { throw new Error('FIREBASE_ADMIN_CREDENTIALS must be service-account JSON.'); }
   if (key && key.project_id !== projectId) throw new Error('Admin credentials are for a different Firebase project.');
 
-  const app = getApps()[0] ?? initializeApp({
+  const app = getApps().find(candidate => candidate.name === '[DEFAULT]') ?? initializeApp({
     projectId,
     credential: key ? cert(key) : applicationDefault(),
   });
-  return { db: getFirestore(app) };
+  return { app, db: getFirestore(app) };
 }

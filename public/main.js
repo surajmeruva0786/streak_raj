@@ -44,7 +44,7 @@ function showLogin(status, connection) {
   });
 }
 
-function clearDashboard() {
+async function clearDashboard() {
   clearSession();
   document.querySelector('#coach')?.close();
   document.querySelector('#coach')?.replaceChildren();
@@ -52,6 +52,9 @@ function clearDashboard() {
   document.querySelector('#editor')?.close();
   document.querySelector('#editor')?.replaceChildren();
   document.querySelector('#toast')?.replaceChildren();
+  if ('caches' in window) {
+    await caches.open('streak-alerts').then(cache => cache.delete('/alert-owner')).catch(() => {});
+  }
   location.reload();
 }
 
