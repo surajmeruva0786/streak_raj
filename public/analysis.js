@@ -77,7 +77,7 @@ export function buildAnalysis(entries, goals, end, range) {
   const current = days.slice(range);
   const previous = days.slice(0, range);
   return {
-    days: current,
+    days: current, previous,
     activeDays: current.filter((day) => day.entries.length).length,
     previousActiveDays: previous.filter((day) => day.entries.length).length,
     metrics: analysisMetrics.map((metric) => metricSummary(metric, current, previous, goals)),
@@ -88,11 +88,11 @@ export function analysisHabits(habits, checks, entries, days, today) {
   const activity = indexHabitEntries(entries);
   const completed = new Set(checks.map(({ id }) => id));
   return habits.filter((habit) => !habit.deleting).map((habit) => {
-    const statuses = days.filter(({ day }) => day <= today).map(({ day }) =>
+    const statuses = days.map(({ day }) => day > today ? 'off' :
       habitState(habit, day, today, completed, activity).status);
     const done = statuses.filter((status) => status === 'done').length;
     const missed = statuses.filter((status) => status === 'missed').length;
     const pending = statuses.filter((status) => status === 'due').length;
-    return { habit, done, missed, pending, total: done + missed + pending };
+    return { habit, statuses, done, missed, pending, total: done + missed + pending };
   }).filter(({ total }) => total);
 }

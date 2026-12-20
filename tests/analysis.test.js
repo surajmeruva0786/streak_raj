@@ -50,5 +50,5 @@ test('habit analysis separates missed days from today’s pending check-in', () 
   const entries = [entry('old', '2026-12-13', { kind: 'steps', steps: 2000 })];
   const { days } = buildAnalysis(entries, targets, end, 7);
   assert.deepEqual(analysisHabits([habit], [], entries, days, end),
-    [{ habit, done: 1, missed: 1, pending: 1, total: 3 }]);
+    [{ habit, statuses: ['off','off','off','off','done','missed','due'], done: 1, missed: 1, pending: 1, total: 3 }]);
 });
